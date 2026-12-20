@@ -40,7 +40,8 @@ export async function handleSearch(request: Request): Promise<Response> {
 	const input: SearchInput = {
 		request: body.q,
 		vertical: body.vertical,
-		window: body.w,
+		// `any` in the URL means "let the judge decide", not "force any time".
+		window: body.w && body.w !== "any" ? body.w : undefined,
 		sources: body.s,
 		language: languageTag(body.lang) ?? queryLanguage(body.q).tag,
 		page: body.page,

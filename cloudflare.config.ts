@@ -38,9 +38,9 @@ export default defineConfig({
 			// decision models) runs through this binding. No API key needed; the
 			// free plan's daily neuron allowance covers it.
 			AI: bindings.ai({ dev: { remote: true } }),
-			// The decision-model chain: clef-flash is the fast, cheap primary;
-			// clef (27B) takes over if clef-flash is unavailable.
-			JEV_PROVIDERS: bindings.text("clef-flash,clef"),
+			// The decision-model chain: clef (27B) is primary, clef-flash the
+			// fast 9B fallback. clef trims queries better and picks more sources.
+			JEV_PROVIDERS: bindings.text("clef,clef-flash"),
 			// A whole number, unique in the account: Cloudflare rejects anything else.
 			SEARCH_RATE_LIMIT: bindings.rateLimit({
 				namespace: "2026122001",

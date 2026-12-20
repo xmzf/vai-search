@@ -222,7 +222,7 @@ export const SOURCES: readonly Source[] = [
 		kind: "news",
 		sxng: ["duckduckgo news"],
 		defaultOn: false,
-		timeFilter: true,
+		timeFilter: false,
 		home: "https://duckduckgo.com",
 		description: "News reports and press coverage from DuckDuckGo News",
 		ask: {
@@ -413,7 +413,7 @@ export const SOURCES: readonly Source[] = [
 		kind: "code",
 		sxng: ["github"],
 		defaultOn: true,
-		timeFilter: true,
+		timeFilter: false,
 		home: "https://github.com",
 		description: "GitHub repositories and open source projects",
 		ask: {
@@ -431,7 +431,7 @@ export const SOURCES: readonly Source[] = [
 		kind: "discussion",
 		sxng: ["stackoverflow"],
 		defaultOn: true,
-		timeFilter: true,
+		timeFilter: false,
 		home: "https://stackoverflow.com",
 		description: "Programming questions and answers on Stack Overflow",
 		ask: {

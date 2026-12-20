@@ -247,8 +247,9 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 
 	const runLane = async (lane: Lane): Promise<{ key: string; events: LaneEvent[]; meta: LaneMeta }> => {
 		const t0 = performance.now();
-		// A tab's engines share one time window; a direct lane only when its engine can filter.
-		const timeRange = lane.engines ? win.timeRange : sourceById(lane.sources[0]!).timeFilter ? win.timeRange : undefined;
+		// A one-source lane gets the time window only when that source can apply one;
+		// several engines (github, stackoverflow, ...) answer with zero rows otherwise.
+		const timeRange = sourceById(lane.sources[0]!).timeFilter ? win.timeRange : undefined;
 		const engineQuery: EngineQuery = {
 			query: queryFor(lane.sources[0]!),
 			language,
