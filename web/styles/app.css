@@ -259,8 +259,9 @@
 .wordmark-v {
 	flex: none;
 	width: auto;
-	height: 0.8em;
-	margin-right: 0.05em;
+	/* The mark stands in for a lowercase v: about x-height, sitting on the baseline. */
+	height: 0.53em;
+	margin-right: -0.01em;
 	user-select: none;
 }
 
