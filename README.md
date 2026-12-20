@@ -165,7 +165,7 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 - **字体**：只有系统字体栈（Windows 的 Segoe UI / Microsoft YaHei UI，macOS 的 PingFang，Android 的默认中文），不请求任何外部字体。
 - **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 33 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
 - **标志**：V 取自提供的图形，裁去留白后存为 `public/v-mark.png`（透明 PNG），直接嵌在字标里当作 “vAI” 的 v，不再有单独的图标；`public/favicon.png`、`apple-touch-icon.png`、`icon-192.png`、`icon-512.png` 都由同一张图生成。
-- **首页**：纯色背景，居中的大字标和一条 56px 高的搜索框，聚焦时只有主色描边和一圈柔和的焦点环。
+- **首页**：纯色背景，居中的大字标和一条 56px 高的搜索框，聚焦时只有边框颜色加深、阴影略重；输入框本身不带描边，也不用会盖住边缘的放大镜图标。
 - **响应头**：`scripts/headers.mjs` 生成 `public/_headers`，其中 Content-Security-Policy 只放行一段内联脚本——`index.html` 里首帧前应用已保存主题的那一行——用它的 SHA-256 哈希放行，哈希由脚本从 `index.html` 现算，两者不会漂移。Worker 为所有动态响应再加 `nosniff`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy`、`COOP`。
 - **无障碍**：语义化地标与标签、搜索框 combobox + listbox 键盘导航（↑/↓/Enter/Esc）、`/` 聚焦搜索框、可见焦点环、`prefers-reduced-motion` 下关闭动画。
 

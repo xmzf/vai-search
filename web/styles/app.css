@@ -272,6 +272,7 @@
 	position: relative;
 	width: 100%;
 	max-width: 640px;
+	-webkit-tap-highlight-color: transparent;
 }
 
 .searchbox-large {
@@ -301,11 +302,16 @@
 	background: var(--md-sys-color-surface-container-highest);
 }
 
+/* The header box has no border to change, so focus is drawn inside it, following the pill. */
+.searchbox-field:focus-within {
+	box-shadow: inset 0 0 0 1px var(--md-sys-color-outline);
+}
+
 .searchbox-large .searchbox-field:focus-within,
 .searchbox-large .searchbox-field.is-expanded {
-	border-color: var(--md-sys-color-primary);
+	border-color: var(--md-sys-color-outline);
 	background: var(--md-sys-color-surface-container-lowest);
-	box-shadow: 0 0 0 4px var(--vai-focus-ring), 0 10px 28px -14px rgba(16, 24, 64, 0.26);
+	box-shadow: 0 1px 2px rgba(16, 24, 64, 0.08), 0 12px 32px -12px rgba(16, 24, 64, 0.3);
 }
 
 .searchbox-leading {
@@ -313,17 +319,19 @@
 	color: var(--md-sys-color-on-surface-variant);
 }
 
-.searchbox-large .searchbox-leading {
-	margin-left: 20px;
-}
-
 .searchbox-field input {
 	flex: 1;
 	min-width: 0;
+	/* An input's own width (twenty characters) would be the row's minimum and push the header apart on a phone. */
+	width: 0;
 	height: 100%;
 	padding: 0 8px 0 0;
 	font: var(--type-body-large);
 	color: var(--md-sys-color-on-surface);
+	/* A phone browser draws its own text field: a rounded box with an inner shadow. The pill around it is the only frame. */
+	-webkit-appearance: none;
+	appearance: none;
+	border-radius: 0;
 }
 
 .searchbox-large .searchbox-field input {
@@ -336,12 +344,21 @@
 	opacity: 1;
 }
 
+/* The box shows focus on its own border. A ring around the bare input would be a rectangle inside the pill. */
+.searchbox-field input:focus-visible {
+	outline: none;
+}
+
+/* The rounded ends need slightly more than a circle's worth of padding to look even. */
+.searchbox-large .searchbox-leading {
+	margin-left: 22px;
+}
+
 .searchbox-clear {
 	width: 40px;
 	height: 40px;
 	margin-right: 2px;
 }
-
 
 .searchbox-suggestions {
 	position: absolute;
@@ -444,7 +461,12 @@
 
 .topbar .searchbox {
 	flex: 1;
+	min-width: 0;
 	max-width: 644px;
+}
+
+.topbar .popover-root {
+	flex: none;
 }
 
 .topbar-spacer {
