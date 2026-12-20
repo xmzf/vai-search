@@ -6,6 +6,10 @@
 	color-scheme: light;
 --vai-brand-start: #5250be;
 --vai-brand-end: #914660;
+--vai-focus-ring: rgba(82, 80, 190, 0.2);
+--vai-glow-blue: rgba(30, 94, 248, 0.1);
+--vai-glow-orange: rgba(252, 161, 23, 0.08);
+--vai-glow-purple: rgba(110, 58, 238, 0.08);
 	--md-sys-state-on-surface-hover: rgba(28, 27, 33, 0.08);
 	--md-sys-state-on-surface-focus: rgba(28, 27, 33, 0.1);
 	--md-sys-state-on-surface-pressed: rgba(28, 27, 33, 0.1);
@@ -53,6 +57,10 @@
 		color-scheme: dark;
 		--vai-brand-start: #3239a3;
 		--vai-brand-end: #762e48;
+		--vai-focus-ring: rgba(50, 57, 163, 0.32);
+		--vai-glow-blue: rgba(30, 94, 248, 0.22);
+		--vai-glow-orange: rgba(252, 161, 23, 0.13);
+		--vai-glow-purple: rgba(110, 58, 238, 0.2);
 			--md-sys-state-on-surface-hover: rgba(227, 225, 234, 0.08);
 			--md-sys-state-on-surface-focus: rgba(227, 225, 234, 0.1);
 			--md-sys-state-on-surface-pressed: rgba(227, 225, 234, 0.1);
@@ -100,6 +108,10 @@
 	color-scheme: dark;
 --vai-brand-start: #3239a3;
 --vai-brand-end: #762e48;
+--vai-focus-ring: rgba(50, 57, 163, 0.32);
+--vai-glow-blue: rgba(30, 94, 248, 0.22);
+--vai-glow-orange: rgba(252, 161, 23, 0.13);
+--vai-glow-purple: rgba(110, 58, 238, 0.2);
 	--md-sys-state-on-surface-hover: rgba(227, 225, 234, 0.08);
 	--md-sys-state-on-surface-focus: rgba(227, 225, 234, 0.1);
 	--md-sys-state-on-surface-pressed: rgba(227, 225, 234, 0.1);
