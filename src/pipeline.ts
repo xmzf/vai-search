@@ -12,6 +12,8 @@
  */
 import { buildCandidates } from "./judge/candidates.ts";
 import type { Intent, Judge } from "./judge/judge.ts";
+import type { AiAnswer } from "./ai/answer.ts";
+import type { AiService } from "./ai/service.ts";
 import { laneCache, once, type LaneCache } from "./search/cache.ts";
 import { searchDirect } from "./search/direct.ts";
 import { freshnessScore, isStale, publication } from "./search/freshness.ts";
@@ -47,6 +49,8 @@ export interface SearchInput {
 	language?: string;
 	page?: number;
 	safeSearch?: 0 | 1 | 2;
+	/** The AI tab: answer the request in prose instead of a list of links. */
+	ai?: boolean;
 }
 
 export interface PipelineDeps {
@@ -54,6 +58,8 @@ export interface PipelineDeps {
 	/** SearXNG backend on the VPS; absent means its sources are unavailable. */
 	searxng?: SearxngConfig;
 	cache?: LaneCache;
+	/** Language model for AI answers; absent means no AI overview or AI tab answer. */
+	ai?: AiService;
 	now?: () => Date;
 }
 
@@ -76,6 +82,8 @@ export interface IntentEvent {
 	/** Judge that interpreted the request. */
 	judge: string;
 	language: string;
+	/** True when an AI overview may follow after the results (the "all" tab). */
+	overview: boolean;
 }
 
 /** An engine has answered; the UI shows its count while the judge scores its rows. */
@@ -123,10 +131,20 @@ export interface DoneEvent {
 	totalMs: number;
 }
 
-export type SearchEvent = IntentEvent | FoundEvent | LaneEvent | MetaEvent | DoneEvent;
+/** An AI-written overview (after results on the "all" tab) or full answer (on the AI tab). */
+export interface AiEvent {
+	type: "ai";
+	mode: "overview" | "full";
+	answer?: AiAnswer;
+	reason?: "insufficient" | "failed";
+}
+
+export type SearchEvent = IntentEvent | FoundEvent | LaneEvent | MetaEvent | DoneEvent | AiEvent;
 
 /** Probability above which the judge's source choice counts. */
 const SOURCE_PROB_THRESHOLD = 0.6;
+/** Probability at or above which an AI overview is worth writing for the "all" tab. */
+const OVERVIEW_THRESHOLD = 0.5;
 /** Engines apply time filters loosely; drop anything provably older than this multiple of the window. */
 const WINDOW_TOLERANCE = 1.5;
 
@@ -175,6 +193,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	const chooseSources = vertical === "all" && !(input.sources && input.sources.length > 0);
 	const intent = await deps.judge.inferIntent({ request, candidates, now, chooseSources }, signal);
 	const window = input.window ?? intent.window.choice ?? DEFAULT_WINDOW;
+	const wantsOverview = Boolean(deps.ai && !input.ai && vertical === "all" && intent.overview >= OVERVIEW_THRESHOLD);
 
 	// 2. Choose sources: explicit choice, then the tab, then the judge.
 	let chosen: SourceId[];
@@ -222,6 +241,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 		intentMs: Math.round(performance.now() - started),
 		judge: intent.judge,
 		language,
+		overview: wantsOverview,
 	};
 
 	// 4. One lane per request, one per source: an engine that stalls or is
@@ -364,6 +384,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	};
 
 	const meta: MetaEvent = { type: "meta", corrections: [], suggestions: [], infobox: [], failed: [], unavailable };
+	let collected: RankedItem[] = [];
 	const inFlight = new Map<string, Promise<{ key: string; events: LaneEvent[]; meta: LaneMeta }>>();
 	for (const lane of lanes) {
 		inFlight.set(lane.id, runLane(lane).then((result) => ({ ...result, key: lane.id })));
@@ -380,6 +401,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 			inFlight.delete(next.key);
 			for (const event of next.events) {
 				yield event;
+				collected = mergeItems(collected, event.items);
 				const source = sourceById(event.source);
 				if (event.items.length === 0) {
 					for (const engine of source.sxng ?? []) {
@@ -396,7 +418,38 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	if (meta.corrections.length + meta.suggestions.length + meta.infobox.length + meta.failed.length + meta.unavailable.length > 0) {
 		yield { ...meta, corrections: [...new Set(meta.corrections)].slice(0, 3), suggestions: [...new Set(meta.suggestions)].slice(0, 8), infobox: meta.infobox.slice(0, 1) };
 	}
+
+	const aiInput = { query: request, language, window, items: collected };
+	if (input.ai) {
+		// The AI tab: the written answer is the result, so it arrives before `done`.
+		let outcome: { answer?: AiAnswer; reason?: "insufficient" | "failed" } = { reason: "failed" };
+		if (deps.ai) {
+			try {
+				outcome = await deps.ai.full(aiInput, signal);
+			} catch (error) {
+				if (signal?.aborted) throw error;
+				console.warn(`[ai] full answer failed: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
+		yield outcome.answer ? { type: "ai", mode: "full", answer: outcome.answer } : { type: "ai", mode: "full", reason: outcome.reason ?? "failed" };
+		yield { type: "done", totalMs: Math.round(performance.now() - started) };
+		return;
+	}
+
 	yield { type: "done", totalMs: Math.round(performance.now() - started) };
+
+	// The "all" tab: results are already on screen; an overview arrives after.
+	if (wantsOverview && deps.ai) {
+		try {
+			const outcome = await deps.ai.overview(aiInput, signal);
+			if (outcome.answer) yield { type: "ai", mode: "overview", answer: outcome.answer };
+			else yield { type: "ai", mode: "overview", reason: outcome.reason ?? "failed" };
+		} catch (error) {
+			if (signal?.aborted) return;
+			console.warn(`[ai] overview failed: ${error instanceof Error ? error.message : String(error)}`);
+			yield { type: "ai", mode: "overview", reason: "failed" };
+		}
+	}
 }
 
 /** Runs a lane through the cache; identical requests in flight share one engine call. */
@@ -466,6 +519,7 @@ export interface SearchOutput extends Omit<IntentEvent, "type"> {
 	items: RankedItem[];
 	lanes: LaneEvent[];
 	meta: MetaEvent;
+	ai?: AiEvent;
 	totalMs: number;
 }
 
@@ -474,6 +528,7 @@ export async function runSearch(deps: PipelineDeps, input: SearchInput, signal?:
 	let items: RankedItem[] = [];
 	const lanes: LaneEvent[] = [];
 	let meta: MetaEvent = { type: "meta", corrections: [], suggestions: [], infobox: [], failed: [], unavailable: [] };
+	let ai: AiEvent | undefined;
 	let totalMs = 0;
 	for await (const event of askStream(deps, input, signal)) {
 		if (event.type === "intent") intent = event;
@@ -482,11 +537,12 @@ export async function runSearch(deps: PipelineDeps, input: SearchInput, signal?:
 			lanes.push(event);
 			items = mergeItems(items, event.items);
 		} else if (event.type === "meta") meta = event;
+		else if (event.type === "ai") ai = event;
 		else totalMs = event.totalMs;
 	}
 	if (!intent) throw new Error("stream ended without intent");
 	const { type: _type, ...rest } = intent;
 	const order = new Map(intent.sources.map((source, i) => [source, i]));
 	items.sort((a, b) => (order.get(a.source) ?? 0) - (order.get(b.source) ?? 0) || a.position - b.position);
-	return { ...rest, items, lanes, meta, totalMs };
+	return { ...rest, items, lanes, meta, ...(ai ? { ai } : {}), totalMs };
 }

@@ -456,6 +456,14 @@ export class ModelJudge implements Judge {
 				};
 			}
 		}
+		questions.overview = {
+			type: "noul",
+			instructions: "About `request`: would a short AI-written overview that summarizes the answer from web sources help the user?",
+			criteria: {
+				true: "The request asks for information, an explanation, a definition, a comparison or a how-to that web sources can summarize",
+				false: "The request is navigational (opening a site or app), just a URL, or too vague for sources to answer",
+			},
+		};
 		if (candidates.length > 1) {
 			const criteria: Record<string, string> = {};
 			candidates.forEach((candidate, i) => {
@@ -505,7 +513,9 @@ export class ModelJudge implements Judge {
 			entityAnswer?.type === "choice" && /^c\d+$/.test(entityAnswer.choice)
 				? { index: Number(entityAnswer.choice.slice(1)) || 0, confidence: entityAnswer.confidence }
 				: query;
-		return { window, sources, query, entity, judge: res.provider };
+		const overviewAnswer = res.answers.overview;
+		const overview = overviewAnswer?.type === "noul" ? overviewAnswer.noul : 0;
+		return { window, sources, query, entity, overview, judge: res.provider };
 	}
 
 	async selectSpans(context: SpanContext, signal?: AbortSignal): Promise<SpanQueries> {

@@ -1,0 +1,232 @@
+/**
+ * The AI answer format, in one place: what the language model is asked to
+ * write, what the Worker sends to the page, and what the cache stores.
+ *
+ * Versioning: `AI_PROMPT_VERSION` names the instructions given to the model
+ * (it is written into every answer and the cache key, so changing the prompt
+ * starts a fresh cache); `AI_ANSWER_VERSION` names this shape.
+ *
+ * Model draft (JSON only):
+ *   overview: { "heading": string, "summary": string }
+ *   full:     { "heading": string, "summary": string,
+ *               "sections": [{ "heading": string,
+ *                              "bullets": [{ "text": string, "cites": number[] }] }] }
+ *
+ * `summary` cites sources inline as [n]; `bullets[].cites` lists source numbers.
+ * Numbers index the grounding list handed to the model (1..N). The model never
+ * writes a URL: the Worker maps numbers back to real result rows here, so a
+ * made-up citation cannot turn into a link, and out-of-range markers are
+ * dropped before the answer is stored.
+ */
+import { OFF_TOPIC, canonicalUrl, compareItems, type RankedItem } from "../search/rank.ts";
+import { hostOf, truncate } from "../search/text.ts";
+
+export const AI_PROMPT_VERSION = "v2";
+export const AI_ANSWER_VERSION = 1;
+
+export type AiMode = "overview" | "full";
+
+/** A source as the answer cites it; `n` matches the [n] markers in the text. */
+export interface AiSource {
+	n: number;
+	title: string;
+	url: string;
+	host: string;
+	site: string;
+	icon?: string | null;
+}
+
+export interface AiBullet {
+	text: string;
+	cites: number[];
+}
+
+export interface AiSection {
+	heading: string;
+	bullets: AiBullet[];
+}
+
+export interface AiAnswer {
+	version: number;
+	prompt: string;
+	mode: AiMode;
+	heading: string;
+	summary: string;
+	/** Empty for an overview. */
+	sections: AiSection[];
+	sources: AiSource[];
+	model: string;
+	generatedAt: number;
+	cached?: boolean;
+}
+
+/** A draft after cleanup: only sources that exist in `1..maxSources` remain. */
+export interface NormalisedDraft {
+	heading: string;
+	summary: string;
+	summaryCites: number[];
+	sections: AiSection[];
+}
+
+const CITATION = /\[\s*(\d+)\s*\]|【\s*(\d+)\s*】/g;
+
+/** Plain single-line text: strips light Markdown, caps length. */
+function plain(value: unknown, max: number): string {
+	if (typeof value !== "string") return "";
+	const text = value
+		.replace(/\r\n?/g, "\n")
+		.replace(/\*\*([^*]+)\*\*/g, "$1")
+		.replace(/__([^_]+)__/g, "$1")
+		.replace(/`([^`]+)`/g, "$1")
+		.replace(/^\s{0,3}(?:#{1,6}\s+|[-*•]\s+)/gm, "")
+		.replace(/\s+/g, " ")
+		.trim();
+	return truncate(text, max);
+}
+
+/** Keeps only valid citation markers, normalised to `[n]`. */
+export function normaliseCitations(text: string, maxSources: number): { text: string; cites: number[] } {
+	const cites = new Set<number>();
+	const cleaned = text
+		.replace(CITATION, (_match, square: string | undefined, wide: string | undefined) => {
+			const n = Number(square ?? wide);
+			if (Number.isInteger(n) && n >= 1 && n <= maxSources) {
+				cites.add(n);
+				return `[${n}]`;
+			}
+			return "";
+		})
+		.replace(/\s+([.,;:!?，。；：！？])/g, "$1")
+		.replace(/\s{2,}/g, " ")
+		.trim();
+	return { text: cleaned, cites: [...cites].sort((a, b) => a - b) };
+}
+
+/** Pulls the first JSON object out of a model reply, with or without code fences. */
+export function parseJsonObject(text: string): unknown {
+	const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+	const body = fenced ? fenced[1]! : text;
+	const start = body.indexOf("{");
+	const end = body.lastIndexOf("}");
+	if (start === -1 || end <= start) return null;
+	try {
+		return JSON.parse(body.slice(start, end + 1));
+	} catch {
+		return null;
+	}
+}
+
+/** Checks and cleans a model's draft against the number of sources it was given. */
+export function normaliseDraft(raw: unknown, maxSources: number, mode: AiMode): NormalisedDraft | null {
+	if (!raw || typeof raw !== "object") return null;
+	const record = raw as Record<string, unknown>;
+	const heading = plain(record.heading, 80);
+	const summary = normaliseCitations(plain(record.summary, 2400), maxSources);
+	if (!summary.text) return null;
+
+	const sections: AiSection[] = [];
+	if (mode === "full" && Array.isArray(record.sections)) {
+		for (const entry of record.sections.slice(0, 5)) {
+			if (!entry || typeof entry !== "object") continue;
+			const section = entry as Record<string, unknown>;
+			const sectionHeading = plain(section.heading, 80);
+			const rawBullets = Array.isArray(section.bullets) ? section.bullets : Array.isArray(section.points) ? section.points : [];
+			const bullets: AiBullet[] = [];
+			for (const entryBullet of rawBullets.slice(0, 4)) {
+				if (!entryBullet || typeof entryBullet !== "object") continue;
+				const bullet = entryBullet as Record<string, unknown>;
+				const cleaned = normaliseCitations(plain(bullet.text, 600), maxSources);
+				const cites = new Set<number>(cleaned.cites);
+				if (Array.isArray(bullet.cites)) {
+					for (const value of bullet.cites) {
+						if (typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= maxSources) cites.add(value);
+					}
+				}
+				if (!cleaned.text) continue;
+				bullets.push({ text: cleaned.text, cites: [...cites].sort((a, b) => a - b) });
+			}
+			if (sectionHeading && bullets.length > 0) sections.push({ heading: sectionHeading, bullets });
+		}
+	}
+	return { heading, summary: summary.text, summaryCites: summary.cites, sections };
+}
+
+/**
+ * Resolves the cited numbers against the grounding rows. Returns null when the
+ * draft cites nothing valid: an answer without sources is not shown.
+ */
+export function buildAnswer(
+	draft: NormalisedDraft,
+	mode: AiMode,
+	items: readonly RankedItem[],
+	model: string,
+	now: number,
+): AiAnswer | null {
+	const used = new Set<number>(draft.summaryCites);
+	for (const section of draft.sections) {
+		for (const bullet of section.bullets) {
+			for (const n of bullet.cites) used.add(n);
+		}
+	}
+	if (used.size === 0) return null;
+
+	const sources: AiSource[] = [];
+	for (const n of [...used].sort((a, b) => a - b)) {
+		const item = items[n - 1];
+		if (!item) continue;
+		const host = hostOf(item.url);
+		sources.push({
+			n,
+			title: truncate(item.title || host || "source", 160),
+			url: item.url,
+			host,
+			site: item.publisher || host || "source",
+			icon: item.icon ?? null,
+		});
+	}
+	if (sources.length === 0) return null;
+
+	return {
+		version: AI_ANSWER_VERSION,
+		prompt: AI_PROMPT_VERSION,
+		mode,
+		heading: draft.heading,
+		summary: draft.summary,
+		sections: mode === "full" ? draft.sections : [],
+		sources,
+		model,
+		generatedAt: now,
+	};
+}
+
+const TEXT_KINDS = new Set(["web", "news", "paper", "code", "reference", "discussion"]);
+
+/**
+ * The rows worth showing the model: on-topic text pages, no near-duplicates,
+ * at most two per site before filling up, best first, at most `limit`.
+ */
+export function pickSources(items: readonly RankedItem[], limit = 8): RankedItem[] {
+	const ordered = [...items].sort((a, b) => compareItems(a, b, "best"));
+	const seen = new Set<string>();
+	const perHost = new Map<string, number>();
+	const picked: RankedItem[] = [];
+	const pass = (cap: number) => {
+		for (const item of ordered) {
+			if (picked.length >= limit) return;
+			if (!TEXT_KINDS.has(item.kind)) continue;
+			if (item.ranked && item.relevance < OFF_TOPIC) continue;
+			if (!/^https?:\/\//i.test(item.url)) continue;
+			const key = canonicalUrl(item.url);
+			if (seen.has(key)) continue;
+			const host = hostOf(item.url).toLowerCase();
+			const count = perHost.get(host) ?? 0;
+			if (count >= cap) continue;
+			seen.add(key);
+			perHost.set(host, count + 1);
+			picked.push(item);
+		}
+	};
+	pass(2);
+	pass(limit);
+	return picked;
+}

@@ -1,6 +1,8 @@
 import { Fragment } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { Icon } from "./Icon.tsx";
+import { AiOverview } from "./AiOverview.tsx";
+import { AiPage } from "./AiPage.tsx";
 import { FilterBar } from "./FilterBar.tsx";
 import { Footer } from "./Footer.tsx";
 import { ImageGrid } from "./ImageGrid.tsx";
@@ -34,6 +36,12 @@ const SILENT: Record<string, MessageKey> = {
 
 /** The results of one search, as they stream in. */
 export function Results({ params }: { params: SearchParams }) {
+	// The AI tab has its own page layout: a written answer with a sources panel.
+	if (params.vertical === "ai") return <AiPage params={params} />;
+	return <ResultsPage params={params} />;
+}
+
+function ResultsPage({ params }: { params: SearchParams }) {
 	const [attempt, setAttempt] = useState(0);
 	const state = useSearch(params, attempt);
 	const t = useT();
@@ -88,6 +96,8 @@ export function Results({ params }: { params: SearchParams }) {
 							))}
 						</p>
 					)}
+
+					<AiOverview state={state} params={params} />
 
 					{state.failure ? (
 						<div class="empty" role="alert">

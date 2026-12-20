@@ -39,6 +39,8 @@ export interface Intent {
 	query: { index: number; confidence: number };
 	/** Candidate that is just the name or title being asked about, for catalogue engines. */
 	entity: { index: number; confidence: number };
+	/** Probability that a short AI-written overview would help this request. */
+	overview: number;
 	/** Which judge answered. */
 	judge: string;
 }

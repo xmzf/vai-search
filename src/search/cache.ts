@@ -48,6 +48,44 @@ function memoryPut(key: string, value: string, ttlSeconds: number): void {
 	memory.set(key, { value, expires: Date.now() + ttlSeconds * 1000 });
 }
 
+/** The part of a Workers KV namespace used here, shared across every colo. */
+export interface KvStore {
+	get(key: string, type: "text"): Promise<string | null>;
+	put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+}
+
+/**
+ * Memory, then Workers KV: unlike the edge cache, KV is the same from every
+ * colo, so an AI answer written in one place is read everywhere.
+ */
+export function kvLaneCache(kv: KvStore): LaneCache {
+	return {
+		get: async (key) => {
+			const hit = memoryGet(key);
+			if (hit) return hit;
+			try {
+				const value = await kv.get(key, "text");
+				if (value) {
+					memoryPut(key, value, 60);
+					return value;
+				}
+			} catch {
+				// A broken cache must never break a request.
+			}
+			return null;
+		},
+		put: async (key, value, ttlSeconds) => {
+			const ttl = Math.max(60, Math.floor(ttlSeconds));
+			memoryPut(key, value, ttl);
+			try {
+				await kv.put(key, value, { expirationTtl: ttl });
+			} catch {
+				// Same here.
+			}
+		},
+	};
+}
+
 /** In-memory only; used by tests and whenever no edge cache is available. */
 export function memoryLaneCache(): LaneCache {
 	return {

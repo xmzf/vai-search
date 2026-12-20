@@ -9,8 +9,8 @@ import { createStore } from "./store.ts";
 
 export interface SearchParams {
 	q: string;
-	/** `all` lets the judge choose sources. */
-	vertical: VerticalId;
+	/** `ai` is the AI tab (a full written answer); `all` lets the judge choose sources. */
+	vertical: VerticalId | "ai";
 	/** `any` lets the judge decide. */
 	window: WindowId;
 	/** Empty lets the judge or the tab decide. */
@@ -36,7 +36,7 @@ function parseRoute(): Route {
 		name: "search",
 		params: {
 			q: (params.get("q") ?? "").trim().slice(0, 300),
-			vertical: vertical === "all" || isTabId(vertical) ? vertical : "all",
+			vertical: vertical === "all" || vertical === "ai" || isTabId(vertical) ? vertical : "all",
 			window: windowParam && isWindowId(windowParam) ? windowParam : "any",
 			sources: [
 				...new Set(

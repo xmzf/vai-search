@@ -15,10 +15,14 @@ export function useSearch(params: SearchParams, attempt = 0): SearchState {
 		const controller = new AbortController();
 		setState(startState(params));
 		const body = { q: params.q, v: params.vertical, w: params.window, s: params.sources, p: params.page };
-		streamSearch(body, (event) => setState((previous) => reduce(previous, event)), controller.signal).catch((error: unknown) => {
-			if (controller.signal.aborted) return; // a newer search or a departure took over
-			setState((previous) => failedState(previous, failureOf(error)));
-		});
+		streamSearch(body, (event) => setState((previous) => reduce(previous, event)), controller.signal)
+			.then(() => {
+				if (!controller.signal.aborted) setState((previous) => (previous.ended ? previous : { ...previous, ended: true }));
+			})
+			.catch((error: unknown) => {
+				if (controller.signal.aborted) return; // a newer search or a departure took over
+				setState((previous) => failedState(previous, failureOf(error)));
+			});
 		return () => controller.abort();
 	}, [key, attempt]);
 

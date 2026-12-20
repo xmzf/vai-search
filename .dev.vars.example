@@ -4,5 +4,11 @@
 # Shared key between the Worker and the VPS gateway (also stored as SEARXNG_KEY in the VPS env file).
 SEARXNG_KEY=
 
-# Optional: a decision model that interprets requests and scores results (see "添加 Jev 模型" in README.md).
+# Optional: a decision model that interprets requests and scores results (see "判官与 Jev 模型" in README.md).
 # TYPESAFE_API_KEY=
+
+# Placeholder values so `cf deploy --secrets-file` has every declared secret.
+# AI features stay off until SUMMARY_BASE_URL / SUMMARY_MODEL are set in
+# cloudflare.config.ts and a real SUMMARY_API_KEY is put here.
+SUMMARY_API_KEY=unset
+TYPESAFE_API_KEY=unset

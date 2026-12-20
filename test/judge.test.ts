@@ -209,6 +209,7 @@ test("cached judge answers a repeated request without calling the model again", 
 				sources: {} as Intent["sources"],
 				query: { index: 0, confidence: 1 },
 				entity: { index: 0, confidence: 1 },
+				overview: 0.5,
 				judge: "stub",
 			};
 		},

@@ -10,6 +10,7 @@
 import { EMPTY_PLACEMENT, place, type Placement } from "../../src/search/stable-order.ts";
 import { clusterInOrder, compareItems, OFF_TOPIC, type RankedItem, type SortMode } from "../../src/search/rank.ts";
 import { mergeItems } from "../../src/search/merge.ts";
+import type { AiAnswer } from "../../src/ai/answer.ts";
 import type { SearchEvent } from "../../src/pipeline.ts";
 import type { Infobox } from "../../src/search/searxng.ts";
 import type { SourceId } from "../../src/search/sources.ts";
@@ -26,9 +27,18 @@ export interface LaneState {
 
 export type Failure = { kind: "rate" | "server" | "network"; message: string };
 
+/** What the AI wrote for this search: an overview (after results) or a full answer. */
+export interface AiState {
+	mode: "overview" | "full";
+	answer?: AiAnswer;
+	reason?: "insufficient" | "failed";
+}
+
 export interface SearchState {
 	params: SearchParams;
 	status: "searching" | "done" | "error";
+	/** True once the response stream has closed, whether or not every event came. */
+	ended?: boolean;
 	failure?: Failure;
 	/** What the judge understood; arrives first. */
 	intent?: Extract<SearchEvent, { type: "intent" }>;
@@ -42,6 +52,7 @@ export interface SearchState {
 	failed: { source: SourceId; engine: string }[];
 	/** Sources this deployment cannot reach. */
 	unavailable: SourceId[];
+	ai?: AiState;
 	totalMs: number;
 }
 
@@ -110,6 +121,11 @@ export function reduce(state: SearchState, event: SearchEvent): SearchState {
 			};
 		case "done":
 			return { ...state, status: "done", totalMs: event.totalMs };
+		case "ai":
+			return {
+				...state,
+				ai: { mode: event.mode, ...(event.answer ? { answer: event.answer } : {}), ...(event.reason ? { reason: event.reason } : {}) },
+			};
 		default:
 			return state;
 	}

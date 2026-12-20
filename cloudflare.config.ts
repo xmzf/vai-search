@@ -1,6 +1,9 @@
 import { bindings, defineConfig } from "cf/config";
 import * as entrypoint from "./src/worker.ts" with { type: "cf-worker" };
 
+/** The config is evaluated by Node at build/dev time; no Node types are installed. */
+declare const process: { env: Record<string, string | undefined> };
+
 /**
  * vAI Search on Cloudflare Workers.
  *
@@ -40,17 +43,27 @@ export default defineConfig({
 			AI: bindings.ai({ dev: { remote: true } }),
 			// The decision-model chain: clef (27B) is primary, clef-flash the
 			// fast 9B fallback. clef trims queries better and picks more sources.
-			JEV_PROVIDERS: bindings.text("clef,clef-flash"),
+			// The environment variables are local-development overrides only;
+			// deployed values remain the defaults here.
+			JEV_PROVIDERS: bindings.text(process.env.JEV_PROVIDERS ?? "clef,clef-flash"),
+			// Optional language model for AI answers (OpenAI-compatible chat
+			// completions). The endpoint and model name are text bindings; the key
+			// is a secret so it never lives in the bundle or the repo. Until the
+			// operator supplies a model, a placeholder secret keeps deploys simple.
+			SUMMARY_API_KEY: bindings.secret(),
+			SUMMARY_BASE_URL: bindings.text(process.env.SUMMARY_BASE_URL ?? ""),
+			SUMMARY_MODEL: bindings.text(process.env.SUMMARY_MODEL ?? ""),
+			TYPESAFE_API_KEY: bindings.secret(),
+			TYPESAFE_BASE_URL: bindings.text(process.env.TYPESAFE_BASE_URL ?? ""),
+			TYPESAFE_MODEL: bindings.text(process.env.TYPESAFE_MODEL ?? ""),
+			// KV holds AI answers so the same question is written once and then
+			// served to everyone, from every colo.
+			AI_CACHE: bindings.kv({ id: "045a6ad1a70a4b68a7e631cb2260af4d" }),
 			// A whole number, unique in the account: Cloudflare rejects anything else.
 			SEARCH_RATE_LIMIT: bindings.rateLimit({
 				namespace: "2026122001",
 				simple: { limit: 10, period: 60 },
 			}),
-			// Another System One provider (a hosted Jev model) can be added
-			// alongside: uncomment and set its key in `.dev.vars`, then deploy.
-			//   TYPESAFE_API_KEY: bindings.secret(),
-			//   TYPESAFE_BASE_URL: bindings.text("https://…"),
-			//   TYPESAFE_MODEL: bindings.text("jev-latest"),
 		},
 	},
 });

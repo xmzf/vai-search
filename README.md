@@ -8,7 +8,8 @@
 
 ## 界面与体验
 
-- **谷歌式布局**：首页只有标志和一条胶囊搜索框（加上页眉的“关于”“设置”和一行页脚），没有任何装饰；结果页是紧凑的页头（标志 + 搜索框 + 设置）、标签页（全部 / 网页 / 资讯 / 图片 / 视频 / 学术 / 代码）、可展开的“工具与筛选”条，以及左对齐的结果列和右侧知识面板。
+- **谷歌式布局**：首页只有标志和一条胶囊搜索框（加上页眉的“关于”“设置”和一行页脚），没有任何装饰；结果页是紧凑的页头（标志 + 搜索框 + 设置）、标签页（AI 模式 / 全部 / 网页 / 资讯 / 图片 / 视频 / 学术 / 代码）、可展开的“工具与筛选”条，以及左对齐的结果列和右侧知识面板。
+- **AI 概览与 AI 模式**：`全部` 页在结果上方按需出现一张可折叠的 AI 概览卡（内嵌 [n] 引用编号、下方来源卡片）；`AI 模式` 是完整的分节回答、要点后来源胶囊和右侧「引用」面板。判官（Clef）决定“有没有必要出概览”，**正文由单独提供的 OpenAI 兼容语言模型生成**；同一问题的答案存 KV，其他用户直接复用，不再调用模型。
 - **Material Design 3**：整套颜色令牌由 `scripts/tokens.mjs` 从一个种子色（`#5b5ce2`）生成（TONAL_SPOT 方案，浅色与深色两套）；形状、层级、字体比例、状态层与动效都是 MD3 的写法。图标来自 Material Symbols，打包成内联路径，没有图标字体。
 - **中英双语**：默认跟随浏览器语言（中文→简体中文，其余→English），设置里可随时切换；深色 / 浅色 / 跟随系统同样在设置里切换，只保存在本机。
 - **为中国大陆访问而做的取舍**：没有任何外部字体或 CDN；搜索结果里的 Wikipedia、YouTube 图片由 Worker 代理（`/api/image`）；站点图标由 `/api/favicon` 代理，取不到时显示首字母头像。
@@ -46,7 +47,8 @@ src/                     Worker 后端（TypeScript，由 cf build 打包）
   worker.ts              路由：/api/* 与 /healthz；其余请求交给静态资源
   pipeline.ts            流式搜索管线：判官 → 每来源一条通道 → 重排 → NDJSON 事件
   api/                   search（POST，NDJSON）、suggest、favicon、image、config、校验与同源头校验
-  judge/                 判官接口；启发式判官（内置，永远可用）；System One 决策模型客户端（Jev 等）
+  ai/                    AI 答案格式、系统提示词、语言模型客户端、跨用户复用缓存
+  judge/                 判官接口；启发式判官（内置，永远可用）；System One 决策模型客户端（Clef、Jev 等）
   search/                来源表、SearXNG 适配器、Yahoo! JAPAN 解析、Brave 链接还原、直连引擎、排序/合并/稳定序/新鲜度/缓存
 web/                     前端（Preact + Vite，无路由库）
   app.tsx, router.ts     地址栏即状态：/search?q=…&v=…&w=…&s=…&p=…&o=newest
@@ -58,7 +60,7 @@ web/                     前端（Preact + Vite，无路由库）
   styles/                tokens.css（生成）、base.css、app.css
 deploy/vps/              部署到 VPS 的文件：gateway.mjs、settings.yml、systemd 用户服务、env 示例
 scripts/                 tokens.mjs（颜色令牌）、icons.mjs（图标）、headers.mjs（CSP 等响应头）、search-once.ts（命令行搜索）
-test/                    单元测试（node --test，模拟网络，63 个）
+test/                    单元测试（node --test，模拟网络，76 个）
 public/                  标志（v-mark.png、favicon.png、apple-touch-icon.png、icon-192/512.png）、manifest、robots.txt、_headers（生成）
 cloudflare.config.ts     Worker 的唯一配置：名称、域名、绑定、静态资源
 ```
@@ -96,10 +98,14 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 | `SEARXNG_KEY` | 密钥 | Worker 与网关共享的访问密钥（请求头 `x-vai-key`）。`.dev.vars` 里填，部署时 `--secrets-file .dev.vars` 上传 |
 | `AI` | Workers AI 绑定 | 决策模型判官跑在这里（`bindings.ai({ dev: { remote: true } })`），不需要密钥 |
 | `JEV_PROVIDERS` | 文本 | 判官模型链，按顺序回退：`clef,clef-flash`（Cloudflare 的开源决策模型） |
+| `AI_CACHE` | KV 绑定 | AI 答案跨机房复用；命名空间 `vai-search-ai-cache` |
+| `SUMMARY_API_KEY` | 密钥 | 语言模型密钥（占位值 `unset` 时 AI 功能关闭） |
+| `SUMMARY_BASE_URL` | 文本 | OpenAI 兼容端点前缀，例如 `https://…/v1`；配合 `SUMMARY_MODEL` 一起设置 |
+| `SUMMARY_MODEL` | 文本 | 语言模型名 |
 | `SEARCH_RATE_LIMIT` | Rate Limit 绑定 | 每个 IP 每分钟 10 次 `/api/search`；`namespace` 必须是纯数字且在账号内唯一 |
 | `ASSETS` | 静态资源绑定 | 由 `bindings.assets()` 提供，Worker 用它返回页面 |
 
-复制 `.dev.vars.example` 为 `.dev.vars`（已 gitignore）并填写。VPS 侧的密钥见 `deploy/vps/env.example`。
+复制 `.dev.vars.example` 为 `.dev.vars`（已 gitignore）并填写；不要提交任何密钥。VPS 侧的密钥见 `deploy/vps/env.example`。
 
 ## 判官与 Jev 模型
 
@@ -132,6 +138,18 @@ TYPESAFE_MODEL: bindings.text("jev-latest"),       // 可选：模型名，默�
 - 支持并已在配置解析中识别的提供方：`typesafe`（Jev，`TYPESAFE_API_KEY`）、`vercel`（Vercel AI Gateway，`AI_GATEWAY_API_KEY`）、`cloudflare`（Workers AI 绑定 `AI`，模型如 `typesafe/jev`、`@cf/cloudflare/clef`）、`clef` / `clef-flash`（同样走 `AI` 绑定）、`openai`（OpenAI Decisions，`OPENAI_API_KEY`）。别名与顺序写在 `src/judge/config.ts`。
 - `/api/config` 会列出可用的模型；`POST /api/search` 可带 `m`（模型 id）指定某一个，不带则用整条链。
 - 验证：部署后访问 `https://s.xmzf.space/api/config`，`judge` 应从 `heuristic` 变成 `model`，`models` 出现对应条目；搜索事件的 `intent.judge` 会显示模型/提供方。
+
+## AI 概览、AI 模式与答案复用
+
+Clef 是决策模型，只回答问题，不写正文：它在 `inferIntent` 里多答一个 `overview` 概率（≥ 0.5 且结果来自至少 3 个站点才写概览）。**AI 正文由一个单独的 OpenAI 兼容语言模型生成**，目前留好接口、等模型提供；没有配置时 `ai: false`，普通搜索照常。配置方法：在 `cloudflare.config.ts` 里填 `SUMMARY_BASE_URL` / `SUMMARY_MODEL`，把 `SUMMARY_API_KEY` 放进 `.dev.vars` 后部署。
+
+- **入口**：标签栏最前面是「AI 模式」，其后是「全部」；「全部」页在结果上方按需显示折叠的 AI 概览，超过 4 行时出现「展开」。
+- **答案格式**（`src/ai/answer.ts` 与 `src/ai/prompt.ts` 记录并版本化）：
+  - 概览让模型只回 JSON：`{"heading": string, "summary": string}`；AI 模式多回 `sections: [{heading, bullets: [{text, cites: number[]}]}]`。
+  - `summary` 用 `[n]` 内嵌引用，`bullets[].cites` 用编号；编号对应系统提示词里给出的 1..8 条来源。模型**不写网址**，Worker 把编号映射回真实结果行，越界编号直接丢掉——这样编不出假链接。
+  - 落地答案（`AiAnswer`）带 `version`、`prompt`、`mode`、`heading`、`summary`、`sections`、`sources`、`model`、`generatedAt`；`AI_PROMPT_VERSION` 为提示词版本，`AI_ANSWER_VERSION` 为本格式版本。
+- **复用**：KV 的 key 由格式版本、提示词版本、语言、时间窗、模式和规范化查询组成。命中直接返回（`cached: true`），不再调用模型；TTL 按时间窗 6 小时 ~ 7 天。事件流里答案是一个 `{type:"ai"}` 事件：AI 模式在 `done` 之前发出，「全部」页的概览在 `done` 之后发出，结果先上屏。
+- **答案来源**：取已打分结果里的文本页（web/news/paper/code/reference/discussion），按相关性排序、去重、每站最多 2 条，最多 8 条。模型失败或来源不足时页面如实提示，不影响普通结果。
 
 ## VPS 后端（用户态，无 root）
 

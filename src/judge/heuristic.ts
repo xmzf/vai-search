@@ -104,7 +104,10 @@ export class HeuristicJudge implements Judge {
 		// once at least half of the request's content words survive.
 		const query = pickQuery(candidates);
 		const entity = pickEntity(candidates, query);
-		return { window, sources: scores, query, entity, judge: this.id };
+		// Without a decision model every non-URL request may get an overview; the
+		// pipeline still requires enough distinct sources before one is written.
+		const overview = /^https?:\/\//i.test(request.trim()) ? 0.1 : 0.7;
+		return { window, sources: scores, query, entity, overview, judge: this.id };
 	}
 
 	async selectSpans({ request, sources }: SpanContext): Promise<SpanQueries> {

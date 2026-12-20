@@ -8,7 +8,7 @@ import { follow, navigate, searchHref, type SearchParams } from "../router.ts";
 import type { SearchState } from "../search/session.ts";
 import { SOURCES, TAB_IDS, WINDOWS, type SourceId, type TabId } from "../../src/search/sources.ts";
 
-const TABS = ["all", "web", "news", "images", "videos", "scholar", "code"] as const;
+const TABS = ["ai", "all", "web", "news", "images", "videos", "scholar", "code"] as const;
 const SORTS = ["best", "newest"] as const;
 
 interface Props {
@@ -37,8 +37,8 @@ export function FilterBar({ params, state }: Props) {
 		change({ sources: [...set], page: 1 });
 	};
 
-	// The "all" tab offers every source; a tab only its own.
-	const groups: readonly TabId[] = params.vertical === "all" ? TAB_IDS : [params.vertical];
+	// The "all" (and AI) tab offers every source; a tab only its own.
+	const groups: readonly TabId[] = params.vertical === "all" || params.vertical === "ai" ? TAB_IDS : [params.vertical];
 
 	return (
 		<div class="filterbar">

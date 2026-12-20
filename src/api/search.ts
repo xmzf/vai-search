@@ -1,16 +1,18 @@
 /** POST /api/search: newline-delimited JSON, one SearchEvent per line. */
 import { env } from "cloudflare:workers";
+import { summaryConfig } from "../ai/generate.ts";
+import { createAiService } from "../ai/service.ts";
 import { configuredModels, guarded, selectModel } from "../judge/judge.ts";
 import { judgeConfig } from "../judge/config.ts";
 import { askStream, type SearchEvent, type SearchInput } from "../pipeline.ts";
-import { laneCache } from "../search/cache.ts";
+import { kvLaneCache, laneCache } from "../search/cache.ts";
 import { SOURCES, sourceAvailable } from "../search/sources.ts";
 import { queryLanguage } from "../search/language.ts";
 import { clientIp, json, languageTag, requestSite, searxngConfig } from "./http.ts";
 import { ValidationError, validateSearchRequest } from "./validate.ts";
 
-/** Overall deadline; engines have their own shorter ones. */
-const REQUEST_TIMEOUT_MS = 30_000;
+/** Overall deadline; engines and the answer model share it. */
+const REQUEST_TIMEOUT_MS = 45_000;
 const RETRY_AFTER_SECONDS = 30;
 
 export async function handleSearch(request: Request): Promise<Response> {
@@ -37,17 +39,22 @@ export async function handleSearch(request: Request): Promise<Response> {
 		);
 	}
 
+	const aiMode = body.vertical === "ai";
 	const input: SearchInput = {
 		request: body.q,
-		vertical: body.vertical,
+		// The AI tab searches the open web through the judge, then answers from the hits.
+		vertical: aiMode ? "all" : body.vertical,
 		// `any` in the URL means "let the judge decide", not "force any time".
 		window: body.w && body.w !== "any" ? body.w : undefined,
 		sources: body.s,
 		language: languageTag(body.lang) ?? queryLanguage(body.q).tag,
 		page: body.page,
 		safeSearch: body.safe,
+		...(aiMode ? { ai: true } : {}),
 	};
 	const cache = laneCache(caches.default);
+	const aiCache = env.AI_CACHE ? kvLaneCache(env.AI_CACHE) : cache;
+	const ai = createAiService(env, aiCache);
 	const chain = selectModel(judgeConfig(env), body.m);
 	const judge = guarded(
 		chain,
@@ -57,7 +64,7 @@ export async function handleSearch(request: Request): Promise<Response> {
 			.map((option) => option.id)
 			.join(","),
 	);
-	const deps = { judge, searxng: searxngConfig(), cache };
+	const deps = { judge, searxng: searxngConfig(), cache, ...(ai ? { ai } : {}) };
 
 	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
 	const encoder = new TextEncoder();
@@ -99,6 +106,7 @@ export async function handleConfig(): Promise<Response> {
 			ok: true,
 			judge: config ? "model" : "heuristic",
 			models: configuredModels(config).map((model) => ({ id: model.id, label: model.label })),
+			ai: Boolean(summaryConfig(env)),
 			searxng: Boolean(searxng),
 			sources: SOURCES.map((source) => ({ id: source.id, available: sourceAvailable(source, Boolean(searxng)) })),
 		},

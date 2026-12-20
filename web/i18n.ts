@@ -22,6 +22,7 @@ const M = {
 	"search.suggestions": { "zh-CN": "搜索建议", en: "Search suggestions" },
 	"search.hint": { "zh-CN": "按 / 可直接输入", en: "Press / to type" },
 
+	"tab.ai": { "zh-CN": "AI 模式", en: "AI Mode" },
 	"tab.all": { "zh-CN": "全部", en: "All" },
 	"tab.web": { "zh-CN": "网页", en: "Web" },
 	"tab.news": { "zh-CN": "资讯", en: "News" },
@@ -85,6 +86,20 @@ const M = {
 
 	"knowledge.title": { "zh-CN": "知识面板", en: "Knowledge panel" },
 	"knowledge.source": { "zh-CN": "查看来源", en: "See the source" },
+
+	"ai.badge": { "zh-CN": "AI 概览", en: "AI overview" },
+	"ai.expand": { "zh-CN": "展开", en: "Show more" },
+	"ai.collapse": { "zh-CN": "收起", en: "Show less" },
+	"ai.showAll": { "zh-CN": "查看全部", en: "View all" },
+	"ai.citations": { "zh-CN": "引用", en: "Sources" },
+	"ai.thinking": { "zh-CN": "正在检索并整理答案…", en: "Searching and writing an answer…" },
+	"ai.thinking.progress": { "zh-CN": "已收到 {done}/{total} 个来源", en: "{done} of {total} sources answered" },
+	"ai.insufficient": { "zh-CN": "没有找到足够的资料来回答这个问题", en: "There are not enough sources to answer this" },
+	"ai.insufficient.hint": { "zh-CN": "可以换个说法，或者先看看普通搜索结果。", en: "Try other words, or look at the regular results first." },
+	"ai.failed": { "zh-CN": "AI 回答暂时不可用", en: "The AI answer is unavailable right now" },
+	"ai.failed.hint": { "zh-CN": "请稍后重试，或者查看普通搜索结果。", en: "Try again in a moment, or look at the regular results." },
+	"ai.disclaimer": { "zh-CN": "AI 生成的回答可能不准确，请核对引用来源。", en: "AI-written answers can be wrong. Check the cited sources." },
+	"ai.viewResults": { "zh-CN": "查看全部结果", en: "View all results" },
 
 	"settings.open": { "zh-CN": "设置", en: "Settings" },
 	"settings.appearance": { "zh-CN": "外观", en: "Appearance" },

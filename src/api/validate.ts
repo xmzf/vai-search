@@ -31,7 +31,9 @@ export function validateSearchRequest(input: unknown): SearchRequest {
 		if (typeof m !== "string" || m.length === 0 || m.length > 200) throw new ValidationError("m must be a model id");
 		out.m = m;
 	}
-	if (typeof v === "string" && v && !isVerticalId(v)) throw new ValidationError(`v must be one of: all, web, news, images, videos, scholar, code`);
+	if (typeof v === "string" && v && !isVerticalId(v) && v !== "ai") {
+		throw new ValidationError(`v must be one of: all, ai, web, news, images, videos, scholar, code`);
+	}
 	if (typeof v === "string" && v) out.vertical = v;
 	if (typeof w === "string" && w) {
 		if (!isWindowId(w)) throw new ValidationError("w must be one of: any, day, week, month, year");
