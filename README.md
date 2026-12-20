@@ -94,20 +94,32 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 | --- | --- | --- |
 | `SEARXNG_URL` | 文本 | VPS 网关的隧道地址，默认 `https://s-api.xmzf.space` |
 | `SEARXNG_KEY` | 密钥 | Worker 与网关共享的访问密钥（请求头 `x-vai-key`）。`.dev.vars` 里填，部署时 `--secrets-file .dev.vars` 上传 |
+| `AI` | Workers AI 绑定 | 决策模型判官跑在这里（`bindings.ai({ dev: { remote: true } })`），不需要密钥 |
+| `JEV_PROVIDERS` | 文本 | 判官模型链，按顺序回退：`clef-flash,clef`（Cloudflare 的开源决策模型） |
 | `SEARCH_RATE_LIMIT` | Rate Limit 绑定 | 每个 IP 每分钟 10 次 `/api/search`；`namespace` 必须是纯数字且在账号内唯一 |
 | `ASSETS` | 静态资源绑定 | 由 `bindings.assets()` 提供，Worker 用它返回页面 |
 
 复制 `.dev.vars.example` 为 `.dev.vars`（已 gitignore）并填写。VPS 侧的密钥见 `deploy/vps/env.example`。
 
-## 添加 Jev 模型
+## 判官与 Jev 模型
 
 判官层是可插拔的。没有配置任何模型时，内置的**启发式判官**回答一切：它用规则判断时间窗口、该查哪些来源、把请求裁成关键词，并按词面覆盖度给结果打分（确定、零成本、即时）。配置模型后，模型先回答；模型未配置、失败或被限流时，**自动回退**到启发式，搜索永远不会因为模型而停下来。
 
-Jev 模型走 System One 协议（`POST {baseUrl}/v1/systemone`）。在 `cloudflare.config.ts` 的 `env` 里取消注释并填上密钥，再部署即可：
+线上默认用的是 Cloudflare Workers AI 的**决策模型 Clef**（`@cf/cloudflare/clef-flash` 9B 为主，`@cf/cloudflare/clef` 27B 兜底，开源在 HuggingFace 的 `Cloudflare/clef*`）：它接受“状态 + 一组带类型的疑问（noul 是/否、choice 多选、score 打分）”，直接返回每个选项的概率，正是 System One 的方言。绑定在 `cloudflare.config.ts` 里：
 
 ```ts
 // cloudflare.config.ts（worker.env 内）
-JEV_PROVIDERS: bindings.text("typesafe"),          // 启用的提供方，按顺序回退，逗号分隔
+AI: bindings.ai({ dev: { remote: true } }),
+JEV_PROVIDERS: bindings.text("clef-flash,clef"),
+```
+
+实测（2026-12）：意图判断约 240–470 ms，逐来源选片段约 300 ms，相关性重排每通道约 90–180 ms；免费版每天 10,000 神经元，按一次搜索约 30 神经元算，约 300 次搜索/天。
+
+想改用托管版 Jev（System One 协议，`POST {baseUrl}/v1/systemone`）时，在 `cloudflare.config.ts` 的 `env` 里加上并填上密钥再部署：
+
+```ts
+// cloudflare.config.ts（worker.env 内）
+JEV_PROVIDERS: bindings.text("typesafe,clef-flash"), // 启用的提供方，按顺序回退，逗号分隔
 TYPESAFE_API_KEY: bindings.secret(),               // 放在 .dev.vars 里，不要提交
 TYPESAFE_BASE_URL: bindings.text("https://…"),     // 可选：自建/兼容端点；默认 https://api.typesafe.ai
 TYPESAFE_MODEL: bindings.text("jev-latest"),       // 可选：模型名，默认 jev-latest

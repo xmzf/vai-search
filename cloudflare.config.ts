@@ -34,18 +34,23 @@ export default defineConfig({
 			// SearXNG on the VPS, reached through the Cloudflare Tunnel.
 			SEARXNG_URL: bindings.text("https://s-api.xmzf.space"),
 			SEARXNG_KEY: bindings.secret(),
+			// Workers AI: the decision-model judge (Clef, Cloudflare's open
+			// decision models) runs through this binding. No API key needed; the
+			// free plan's daily neuron allowance covers it.
+			AI: bindings.ai({ dev: { remote: true } }),
+			// The decision-model chain: clef-flash is the fast, cheap primary;
+			// clef (27B) takes over if clef-flash is unavailable.
+			JEV_PROVIDERS: bindings.text("clef-flash,clef"),
 			// A whole number, unique in the account: Cloudflare rejects anything else.
 			SEARCH_RATE_LIMIT: bindings.rateLimit({
 				namespace: "2026122001",
 				simple: { limit: 10, period: 60 },
 			}),
-			// A decision model (the Jev model, or another System One provider) is
-			// optional: without these the built-in heuristic judge answers. To
-			// switch the Jev model on, uncomment and set the key in `.dev.vars`
-			// (see "Adding the Jev model" in README.md), then deploy:
-			//   JEV_PROVIDERS: bindings.text("typesafe"),  // or "cloudflare", "vercel", "openai", ...
-			//   TYPESAFE_API_KEY: bindings.secret(),       // Jev at https://api.typesafe.ai, model jev-latest
-			//   TYPESAFE_BASE_URL: bindings.text("https://…"), // only for a self-hosted Jev-compatible endpoint
+			// Another System One provider (a hosted Jev model) can be added
+			// alongside: uncomment and set its key in `.dev.vars`, then deploy.
+			//   TYPESAFE_API_KEY: bindings.secret(),
+			//   TYPESAFE_BASE_URL: bindings.text("https://…"),
+			//   TYPESAFE_MODEL: bindings.text("jev-latest"),
 		},
 	},
 });
