@@ -113,7 +113,9 @@ AI: bindings.ai({ dev: { remote: true } }),
 JEV_PROVIDERS: bindings.text("clef,clef-flash"),
 ```
 
-实测（2026-12）：意图判断约 330–640 ms，逐来源选片段约 200–300 ms，相关性重排每通道约 200–670 ms。27B 的 `clef` 会把查询词裁成关键词（“how to write a async tcp server in rust” → `async tcp server in rust`）、给 `tomorrow` 选出 24 小时窗口、一次选 4–6 个来源；9B 的 `clef-flash` 快但常保留整句查询、只选 1 个来源，所以放在兜底。免费版每天 10,000 神经元：`clef` 约 20–40 次搜索/天，`clef-flash` 约 100–200 次/天；用完后自动回退到启发式。
+实测（2026-12）：意图判断约 330–640 ms，逐来源选片段约 200–300 ms，相关性重排每通道约 200–670 ms。27B 的 `clef` 会把查询词裁成关键词（“how to write a async tcp server in rust” → `async tcp server in rust`）、给 `tomorrow` 选出 24 小时窗口、一次选 4–6 个来源；9B 的 `clef-flash` 快但常保留整句查询、只选 1 个来源，所以放在兜底。
+
+免费版每天 10,000 神经元，所以判官调用做了几处瘦身：提问相同的来源合并成一题（23 题 → 16 题）；标签页或显式来源已经固定来源时，不再问来源题；选片段不再重复发送候选词；重排题干缩短，摘要截到 160 字；成功结果按请求缓存（意图与选片段 12 小时、重排 6 小时），重复搜索不再花额度。估算一次新搜索约 120–200 神经元（`clef` 约 50–80 次搜索/天，`clef-flash` 约 100–200 次/天）；用完后自动回退到启发式，搜索照常。
 
 时间窗口只发给真的支持时间过滤的来源（`sources.ts` 的 `timeFilter`）：SearXNG 的 GitHub、Stack Overflow、arXiv、论文库等引擎带 `time_range` 会返回 0 条，因此它们不参与窗口过滤。
 

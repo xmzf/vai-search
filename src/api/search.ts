@@ -47,8 +47,17 @@ export async function handleSearch(request: Request): Promise<Response> {
 		page: body.page,
 		safeSearch: body.safe,
 	};
-	const judge = guarded(selectModel(judgeConfig(env), body.m));
-	const deps = { judge, searxng: searxngConfig(), cache: laneCache(caches.default) };
+	const cache = laneCache(caches.default);
+	const chain = selectModel(judgeConfig(env), body.m);
+	const judge = guarded(
+		chain,
+		undefined,
+		cache,
+		configuredModels(chain)
+			.map((option) => option.id)
+			.join(","),
+	);
+	const deps = { judge, searxng: searxngConfig(), cache };
 
 	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
 	const encoder = new TextEncoder();

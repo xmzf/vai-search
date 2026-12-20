@@ -169,9 +169,12 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	const safeSearch = input.safeSearch ?? 0;
 
 	// 1. Understand the request.
-	const intent = await deps.judge.inferIntent({ request, candidates, now }, signal);
-	const window = input.window ?? intent.window.choice ?? DEFAULT_WINDOW;
 	const vertical: VerticalId = isVerticalId(input.vertical) ? input.vertical : "all";
+	// A tab or an explicit source list already fixes the sources; only the open
+	// "all" tab asks the judge which ones to use.
+	const chooseSources = vertical === "all" && !(input.sources && input.sources.length > 0);
+	const intent = await deps.judge.inferIntent({ request, candidates, now, chooseSources }, signal);
+	const window = input.window ?? intent.window.choice ?? DEFAULT_WINDOW;
 
 	// 2. Choose sources: explicit choice, then the tab, then the judge.
 	let chosen: SourceId[];

@@ -361,6 +361,12 @@ const LATIN_OR_DIGIT = /[A-Za-z0-9]/;
 const PRODUCT_START = /[A-Z0-9]/;
 /** Largest choice the model is asked; longer lists are sampled evenly. */
 const MAX_CANDIDATES = 255;
+/** Rerank reads only the opening of a snippet; the rest is mostly noise and tokens. */
+const RERANK_SNIPPET_CHARS = 160;
+
+function clip(text: string, max: number): string {
+	return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
 
 /**
  * True when `text` names one of `names` as a place to search. A name directly
@@ -419,7 +425,7 @@ export class ModelJudge implements Judge {
 	}
 
 	async inferIntent(
-		{ request, candidates, now }: { request: string; candidates: string[]; now: Date },
+		{ request, candidates, now, chooseSources = true }: { request: string; candidates: string[]; now: Date; chooseSources?: boolean },
 		signal?: AbortSignal,
 	): Promise<Intent> {
 		const windowCriteria: Record<string, string> = {};
@@ -432,12 +438,23 @@ export class ModelJudge implements Judge {
 				criteria: windowCriteria,
 			},
 		};
+		// Sources that ask the same question share one decision: fewer questions,
+		// fewer tokens, and the same probability for each source in the group.
+		const asks = new Map<string, { id: SourceId; ask: (typeof SOURCES)[number]["ask"]; sources: SourceId[] }>();
 		for (const source of SOURCES) {
-			questions[`source_${source.id}`] = {
-				type: "noul",
-				instructions: `About \`request\`: ${source.ask.question}`,
-				criteria: { true: source.ask.yes, false: source.ask.no },
-			};
+			const key = `${source.ask.question}\u0000${source.ask.yes}\u0000${source.ask.no}`;
+			const group = asks.get(key);
+			if (group) group.sources.push(source.id);
+			else asks.set(key, { id: source.id, ask: source.ask, sources: [source.id] });
+		}
+		if (chooseSources) {
+			for (const group of asks.values()) {
+				questions[`want_${group.id}`] = {
+					type: "noul",
+					instructions: `About \`request\`: ${group.ask.question}`,
+					criteria: { true: group.ask.yes, false: group.ask.no },
+				};
+			}
 		}
 		if (candidates.length > 1) {
 			const criteria: Record<string, string> = {};
@@ -470,9 +487,13 @@ export class ModelJudge implements Judge {
 				? { choice: windowAnswer.choice as WindowId, confidence: windowAnswer.confidence }
 				: { choice: "any" as const, confidence: 0 };
 		const sources = {} as Record<SourceId, number>;
-		for (const source of SOURCES) {
-			const answer = res.answers[`source_${source.id}`];
-			sources[source.id] = answer?.type === "noul" ? answer.noul : 0;
+		for (const source of SOURCES) sources[source.id] = 0;
+		if (chooseSources) {
+			for (const group of asks.values()) {
+				const answer = res.answers[`want_${group.id}`];
+				const probability = answer?.type === "noul" ? answer.noul : 0;
+				for (const id of group.sources) sources[id] = probability;
+			}
 		}
 		const queryAnswer = res.answers.query;
 		const query =
@@ -519,24 +540,25 @@ export class ModelJudge implements Judge {
 	private async choose(context: SpanContext, note: string, candidates: string[], signal?: AbortSignal): Promise<string | undefined> {
 		if (candidates.length < 2) return candidates[0];
 		const criteria = Object.fromEntries(candidates.map((value, i) => [`c${i}`, value]));
+		// The candidates ride only in the choice's criteria; repeating them in the
+		// state as well doubled the payload without adding information.
 		const res = await systemOne(
 			this.config,
 			{
 				fullRequest: context.request,
 				appliedEngines: context.sources,
 				appliedTimeRange: context.timeRange ?? null,
-				candidateQueries: criteria,
 			},
 			{
 				span: {
 					type: "choice",
 					instructions: `Select ONE coherent original-text span as the best literal search query for this engine. ${note} The engines in appliedEngines and the appliedTimeRange are already applied as search parameters: do not select platform names or time phrases as keywords. Prefer the shortest complete subject-and-task phrase that can retrieve the intended source. Avoid leftover request scaffolding. Never translate, invent keywords, or silently change a requested technology/entity. If no shortened candidate adequately identifies the intended subject/task, keep c0.`,
-						criteria,
-					},
+					criteria,
 				},
-				signal,
-			);
-			const answer = res.answers.span;
+			},
+			signal,
+		);
+		const answer = res.answers.span;
 		const index = answer?.type === "choice" && /^c\d+$/.test(answer.choice) ? Number(answer.choice.slice(1)) : -1;
 		return candidates[index];
 	}
@@ -549,12 +571,13 @@ export class ModelJudge implements Judge {
 			batches.map((batch) => {
 				const questions: Record<string, Question> = {};
 				batch.forEach((_, i) => {
+					// Kept short: this wording repeats once per row, so it is most of a lane's tokens.
 					questions[`r${i}`] = {
 						type: "noul",
-						instructions: `Is \`results[${i}]\` about the subject the user asked for in \`request\`?`,
+						instructions: `Is \`results[${i}]\` about the subject asked for in \`request\`?`,
 						criteria: {
-							true: "The title or snippet discusses the same subject the user asked about, even briefly or as one of several topics",
-							false: "The result is about something else that only shares words with the request (a different meaning of the same word, a different product, a person with the same name) or is unrelated",
+							true: "Discusses the same subject, even briefly or as one of several topics",
+							false: "About something else that only shares words, or unrelated",
 						},
 					};
 				});
@@ -562,12 +585,12 @@ export class ModelJudge implements Judge {
 					this.config,
 					{
 						request,
-						results: batch.map((item) => ({ source: item.source, title: item.title, snippet: item.snippet })),
+						results: batch.map((item) => ({ source: item.source, title: item.title, snippet: clip(item.snippet, RERANK_SNIPPET_CHARS) })),
 					},
-						questions,
-						signal,
-					);
-				}),
+					questions,
+					signal,
+				);
+			}),
 			);
 		responses.forEach((res, b) => {
 			batches[b]!.forEach((item, i) => {

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildCandidates } from "../src/judge/candidates.ts";
-import { guarded, type Intent } from "../src/judge/judge.ts";
+import { cachedJudge, guarded, type Intent, type Judge } from "../src/judge/judge.ts";
 import { HeuristicJudge, queryTerms } from "../src/judge/heuristic.ts";
 import { tokenize } from "../src/judge/tokens.ts";
+import { memoryLaneCache } from "../src/search/cache.ts";
 import { SOURCES } from "../src/search/sources.ts";
 import { mockFetch } from "./helpers.ts";
 
@@ -104,4 +105,134 @@ test("guarded: a model that fails hands the request to the heuristic", async (t)
 	const intent = await auto.inferIntent({ request: "latest news about rust", candidates: buildCandidates("latest news about rust"), now: new Date() });
 	assert.equal(intent.judge, "heuristic");
 	assert.equal(intent.window.choice, "week");
+});
+
+test("a model judge asks one question per distinct source ask, not one per source", async (t) => {
+	const calls = mockFetch(t, (_url, call) => {
+		const body = JSON.parse(String(call.init.body)) as { questions: Record<string, { type: string }> };
+		const answers: Record<string, unknown> = { window: { type: "choice", choice: "any", probabilities: { any: 1 }, confidence: 1 } };
+		for (const [key, question] of Object.entries(body.questions)) {
+			if (key.startsWith("want_")) answers[key] = { type: "noul", noul: key === "want_yahoo" ? 0.9 : 0.1 };
+			if (question.type === "choice" && (key === "query" || key === "entity")) {
+				answers[key] = { type: "choice", choice: "c0", probabilities: { c0: 1 }, confidence: 1 };
+			}
+		}
+		return new Response(JSON.stringify({ answers, usage: {} }), { status: 200 });
+	});
+	const auto = guarded({ providers: [{ provider: "typesafe", apiKey: "test-key" }] });
+	const request = "what are people saying about tokio";
+	const intent = await auto.inferIntent({ request, candidates: buildCandidates(request), now: new Date("2026-12-21T00:00:00Z") });
+	const body = JSON.parse(String(calls[0]!.init.body)) as { questions: Record<string, unknown> };
+	const wantKeys = Object.keys(body.questions).filter((key) => key.startsWith("want_"));
+	assert.equal(wantKeys.length, 16);
+	assert.ok(!Object.keys(body.questions).some((key) => key.startsWith("source_")));
+	// Yahoo, DuckDuckGo, Brave and Mwmbl share one ask, so one answer covers all four.
+	assert.equal(intent.sources.yahoo, 0.9);
+	assert.equal(intent.sources.duckduckgo, intent.sources.yahoo);
+	assert.equal(intent.sources.brave, intent.sources.yahoo);
+	assert.equal(intent.sources.mwmbl, intent.sources.yahoo);
+	assert.equal(intent.sources.bingnews, intent.sources.ddgnews);
+});
+
+test("a model judge skips source questions when the tab already fixed the sources", async (t) => {
+	const calls = mockFetch(t, (_url, call) => {
+		const body = JSON.parse(String(call.init.body)) as { questions: Record<string, { type: string }> };
+		const answers: Record<string, unknown> = { window: { type: "choice", choice: "week", probabilities: { week: 1 }, confidence: 1 } };
+		for (const [key, question] of Object.entries(body.questions)) {
+			if (question.type === "choice" && key !== "window") {
+				answers[key] = { type: "choice", choice: "c0", probabilities: { c0: 1 }, confidence: 1 };
+			}
+		}
+		return new Response(JSON.stringify({ answers, usage: {} }), { status: 200 });
+	});
+	const auto = guarded({ providers: [{ provider: "typesafe", apiKey: "test-key" }] });
+	const intent = await auto.inferIntent({
+		request: "rust news today",
+		candidates: buildCandidates("rust news today"),
+		now: new Date(),
+		chooseSources: false,
+	});
+	const body = JSON.parse(String(calls[0]!.init.body)) as { questions: Record<string, unknown> };
+	assert.ok(!Object.keys(body.questions).some((key) => key.startsWith("want_") || key.startsWith("source_")));
+	assert.equal(intent.window.choice, "week");
+	assert.equal(intent.sources.yahoo, 0);
+});
+
+test("span selection sends the candidates once, in the choice criteria", async (t) => {
+	const calls = mockFetch(t, () =>
+		new Response(
+			JSON.stringify({
+				answers: { span: { type: "choice", choice: "c1", probabilities: { c1: 1 }, confidence: 1 } },
+				usage: {},
+			}),
+			{ status: 200 },
+		),
+	);
+	const auto = guarded({ providers: [{ provider: "typesafe", apiKey: "test-key" }] });
+	const spans = await auto.selectSpans({ request: "what is the tokio async runtime", sources: ["yahoo", "duckduckgo"] });
+	const body = JSON.parse(String(calls[0]!.init.body)) as {
+		state: Record<string, unknown>;
+		questions: { span: { criteria: Record<string, string> } };
+	};
+	assert.ok(!("candidateQueries" in body.state));
+	assert.equal(spans.queries.yahoo, body.questions.span.criteria.c1);
+});
+
+test("rerank clips snippets and keeps the per-row wording short", async (t) => {
+	const calls = mockFetch(t, (_url, call) => {
+		const body = JSON.parse(String(call.init.body)) as { questions: Record<string, unknown> };
+		const answers: Record<string, unknown> = {};
+		for (const key of Object.keys(body.questions)) answers[key] = { type: "noul", noul: 0.5 };
+		return new Response(JSON.stringify({ answers, usage: {} }), { status: 200 });
+	});
+	const auto = guarded({ providers: [{ provider: "typesafe", apiKey: "test-key" }] });
+	const scores = await auto.rerank("tokio", [{ id: "a", source: "yahoo", kind: "web", title: "Tokio", snippet: "x".repeat(400) }]);
+	const body = JSON.parse(String(calls[0]!.init.body)) as {
+		state: { results: { snippet: string }[] };
+		questions: Record<string, { criteria: { true: string; false: string } }>;
+	};
+	assert.ok(body.state.results[0]!.snippet.length <= 160);
+	assert.ok(body.questions.r0!.criteria.false.length < 80);
+	assert.equal(scores.a, 0.5);
+});
+
+test("cached judge answers a repeated request without calling the model again", async () => {
+	let intentCalls = 0;
+	let spanCalls = 0;
+	let rerankCalls = 0;
+	const base: Judge = {
+		id: "stub",
+		inferIntent: async () => {
+			intentCalls += 1;
+			return {
+				window: { choice: "any", confidence: 1 },
+				sources: {} as Intent["sources"],
+				query: { index: 0, confidence: 1 },
+				entity: { index: 0, confidence: 1 },
+				judge: "stub",
+			};
+		},
+		selectSpans: async () => {
+			spanCalls += 1;
+			return { queries: { yahoo: "tokio" } };
+		},
+		rerank: async (_request, items) => {
+			rerankCalls += 1;
+			return Object.fromEntries(items.map((item) => [item.id, 0.7]));
+		},
+	};
+	const judge = cachedJudge(base, memoryLaneCache(), "stub");
+	const now = new Date("2026-12-21T00:00:00Z");
+	const input = { request: "tokio", candidates: ["tokio"], now, chooseSources: true };
+	assert.deepEqual(await judge.inferIntent(input), await judge.inferIntent(input));
+	assert.equal(intentCalls, 1);
+	await judge.inferIntent({ ...input, chooseSources: false });
+	assert.equal(intentCalls, 2);
+	await judge.selectSpans({ request: "tokio", sources: ["yahoo"] });
+	await judge.selectSpans({ request: "tokio", sources: ["yahoo"] });
+	assert.equal(spanCalls, 1);
+	const items = [{ id: "x", source: "yahoo" as const, kind: "web" as const, title: "Tokio", snippet: "s" }];
+	assert.equal((await judge.rerank("tokio", items)).x, 0.7);
+	assert.equal((await judge.rerank("tokio", items)).x, 0.7);
+	assert.equal(rerankCalls, 1);
 });
