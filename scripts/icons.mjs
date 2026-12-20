@@ -15,7 +15,6 @@ import { fileURLToPath } from "node:url";
 export const ICONS = [
 	"account_tree",
 	"arrow_back",
-	"arrow_forward",
 	"arrow_outward",
 	"article",
 	"brightness_auto",

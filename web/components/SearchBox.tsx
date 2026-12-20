@@ -11,8 +11,6 @@ interface Props {
 	query: string;
 	/** Carried over into every search made from this box. */
 	scope?: Pick<SearchParams, "vertical" | "window" | "sources">;
-	/** A round submit button inside the box, for touch keyboards where Enter is not obvious. */
-	submit?: boolean;
 }
 
 /** Suggestions move slowly, and every keystroke would otherwise be a request. */
@@ -20,7 +18,7 @@ const cache = new Map<string, string[]>();
 const DEBOUNCE_MS = 120;
 const MAX_SUGGESTIONS = 8;
 
-export function SearchBox({ size, query, scope, submit = false }: Props) {
+export function SearchBox({ size, query, scope }: Props) {
 	const t = useT();
 	const lang = useStore(prefs, (state) => state.lang);
 	const [value, setValue] = useState(query);
@@ -152,11 +150,6 @@ export function SearchBox({ size, query, scope, submit = false }: Props) {
 						}}
 					>
 						<Icon name="close" size={20} />
-					</button>
-				)}
-				{submit && (
-					<button type="submit" class="searchbox-submit" aria-label={t("search.button")} title={t("search.button")}>
-						<Icon name="arrow_forward" size={22} />
 					</button>
 				)}
 			</div>

@@ -8,7 +8,7 @@
 
 ## 界面与体验
 
-- **谷歌式布局**：首页是居中的标志与一条胶囊搜索框；结果页是紧凑的页头（标志 + 搜索框 + 设置）、标签页（全部 / 网页 / 资讯 / 图片 / 视频 / 学术 / 代码）、可展开的“工具与筛选”条，以及左对齐的结果列和右侧知识面板。
+- **谷歌式布局**：首页只有标志和一条胶囊搜索框（加上页眉的“关于”“设置”和一行页脚），没有任何装饰；结果页是紧凑的页头（标志 + 搜索框 + 设置）、标签页（全部 / 网页 / 资讯 / 图片 / 视频 / 学术 / 代码）、可展开的“工具与筛选”条，以及左对齐的结果列和右侧知识面板。
 - **Material Design 3**：整套颜色令牌由 `scripts/tokens.mjs` 从一个种子色（`#5b5ce2`）生成（TONAL_SPOT 方案，浅色与深色两套）；形状、层级、字体比例、状态层与动效都是 MD3 的写法。图标来自 Material Symbols，打包成内联路径，没有图标字体。
 - **中英双语**：默认跟随浏览器语言（中文→简体中文，其余→English），设置里可随时切换；深色 / 浅色 / 跟随系统同样在设置里切换，只保存在本机。
 - **为中国大陆访问而做的取舍**：没有任何外部字体或 CDN；搜索结果里的 Wikipedia、YouTube 图片由 Worker 代理（`/api/image`）；站点图标由 `/api/favicon` 代理，取不到时显示首字母头像。
@@ -59,7 +59,7 @@ web/                     前端（Preact + Vite，无路由库）
 deploy/vps/              部署到 VPS 的文件：gateway.mjs、settings.yml、systemd 用户服务、env 示例
 scripts/                 tokens.mjs（颜色令牌）、icons.mjs（图标）、headers.mjs（CSP 等响应头）、search-once.ts（命令行搜索）
 test/                    单元测试（node --test，模拟网络，63 个）
-public/                  favicon.svg、manifest、robots.txt、_headers（生成）
+public/                  标志（v-mark.png、favicon.png、apple-touch-icon.png、icon-192/512.png）、manifest、robots.txt、_headers（生成）
 cloudflare.config.ts     Worker 的唯一配置：名称、域名、绑定、静态资源
 ```
 
@@ -161,11 +161,11 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 
 ## 设计实现
 
-- **颜色**：`scripts/tokens.mjs` 在 CIELAB 里生成色调调色板（亮度即 L*；色度按 Material 自身调色板校准的 HCT→CIELAB 比率换算，再二分回缩到 sRGB 色域内），套用 TONAL_SPOT（主色、次色、第三色偏移 60°、近中性表面、标准红色误差色），品牌主色/次色比默认更鲜艳一些。输出 `web/styles/tokens.css`：亮色在 `:root`，暗色在 `prefers-color-scheme: dark` 与 `data-theme="dark"` 两个块里，并包含状态层颜色和标志渐变的两端色。
+- **颜色**：`scripts/tokens.mjs` 在 CIELAB 里生成色调调色板（亮度即 L*；色度按 Material 自身调色板校准的 HCT→CIELAB 比率换算，再二分回缩到 sRGB 色域内），套用 TONAL_SPOT（主色、次色、第三色偏移 60°、近中性表面、标准红色误差色），品牌主色/次色比默认更鲜艳一些。输出 `web/styles/tokens.css`：亮色在 `:root`，暗色在 `prefers-color-scheme: dark` 与 `data-theme="dark"` 两个块里，并包含状态层颜色和搜索框的焦点环颜色。
 - **字体**：只有系统字体栈（Windows 的 Segoe UI / Microsoft YaHei UI，macOS 的 PingFang，Android 的默认中文），不请求任何外部字体。
-- **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 34 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
+- **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 33 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
 - **标志**：V 取自提供的图形，裁去留白后存为 `public/v-mark.png`（透明 PNG），直接嵌在字标里当作 “vAI” 的 v，不再有单独的图标；`public/favicon.png`、`apple-touch-icon.png`、`icon-192.png`、`icon-512.png` 都由同一张图生成。
-- **首页**：三色柔光背景（取自 V 图的蓝、橙、紫）、大字标、带渐变圆形提交按钮的搜索框与示例词条。
+- **首页**：纯色背景，居中的大字标和一条 56px 高的搜索框，聚焦时只有主色描边和一圈柔和的焦点环。
 - **响应头**：`scripts/headers.mjs` 生成 `public/_headers`，其中 Content-Security-Policy 只放行一段内联脚本——`index.html` 里首帧前应用已保存主题的那一行——用它的 SHA-256 哈希放行，哈希由脚本从 `index.html` 现算，两者不会漂移。Worker 为所有动态响应再加 `nosniff`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy`、`COOP`。
 - **无障碍**：语义化地标与标签、搜索框 combobox + listbox 键盘导航（↑/↓/Enter/Esc）、`/` 聚焦搜索框、可见焦点环、`prefers-reduced-motion` 下关闭动画。
 
