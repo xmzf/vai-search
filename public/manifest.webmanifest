@@ -1,53 +1,10 @@
 {
-  "id": "/",
-  "name": "Jev Search",
-  "short_name": "Jev Search",
-  "description": "Jev picks where to search and ranks what comes back. No generated answers.",
-  "start_url": "/",
-  "scope": "/",
-  "display": "standalone",
-  "background_color": "#e551ba",
-  "theme_color": "#fffafd",
-  "lang": "en",
-  "dir": "ltr",
-  "orientation": "any",
-  "categories": ["productivity"],
-  "icons": [
-    {
-      "src": "/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "/icon-maskable-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
-    }
-  ],
-  "shortcuts": [
-    {
-      "name": "New search",
-      "url": "/",
-      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
-    }
-  ],
-  "share_target": {
-    "action": "/search",
-    "method": "GET",
-    "enctype": "application/x-www-form-urlencoded",
-    "params": {
-      "text": "q"
-    }
-  },
-  "launch_handler": {
-    "client_mode": "navigate-existing"
-  }
+	"name": "vAI Search",
+	"short_name": "vAI",
+	"description": "Free, many engines, no tracking: the web, news, images, videos, papers and code in one search.",
+	"start_url": "/",
+	"display": "standalone",
+	"background_color": "#faf8ff",
+	"theme_color": "#5250be",
+	"icons": [{ "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

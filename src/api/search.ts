@@ -1,0 +1,97 @@
+/** POST /api/search: newline-delimited JSON, one SearchEvent per line. */
+import { env } from "cloudflare:workers";
+import { configuredModels, guarded, selectModel } from "../judge/judge.ts";
+import { judgeConfig } from "../judge/config.ts";
+import { askStream, type SearchEvent, type SearchInput } from "../pipeline.ts";
+import { laneCache } from "../search/cache.ts";
+import { SOURCES, sourceAvailable } from "../search/sources.ts";
+import { queryLanguage } from "../search/language.ts";
+import { clientIp, json, languageTag, requestSite, searxngConfig } from "./http.ts";
+import { ValidationError, validateSearchRequest } from "./validate.ts";
+
+/** Overall deadline; engines have their own shorter ones. */
+const REQUEST_TIMEOUT_MS = 30_000;
+const RETRY_AFTER_SECONDS = 30;
+
+export async function handleSearch(request: Request): Promise<Response> {
+	if (request.method !== "POST") return json(405, { error: "method_not_allowed" });
+	if (requestSite(request) !== "same-origin") {
+		return json(403, { error: "forbidden", message: "Searches must start from this site's own pages." });
+	}
+
+	let body;
+	try {
+		body = validateSearchRequest(await request.json());
+	} catch (error) {
+		const message = error instanceof ValidationError ? error.message : "Invalid JSON body";
+		return json(400, { error: "bad_request", message });
+	}
+
+	const address = clientIp(request);
+	const { success } = await env.SEARCH_RATE_LIMIT.limit({ key: address });
+	if (!success) {
+		return json(
+			429,
+			{ error: "rate_limited", message: "Too many searches from this address. Try again in a minute." },
+			{ "retry-after": String(RETRY_AFTER_SECONDS) },
+		);
+	}
+
+	const input: SearchInput = {
+		request: body.q,
+		vertical: body.vertical,
+		window: body.w,
+		sources: body.s,
+		language: languageTag(body.lang) ?? queryLanguage(body.q).tag,
+		page: body.page,
+		safeSearch: body.safe,
+	};
+	const judge = guarded(selectModel(judgeConfig(env), body.m));
+	const deps = { judge, searxng: searxngConfig(), cache: laneCache(caches.default) };
+
+	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
+	const encoder = new TextEncoder();
+	const stream = new ReadableStream<Uint8Array>({
+		async start(controller) {
+			const send = (event: SearchEvent | { type: "error"; message: string }) =>
+				controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+			try {
+				for await (const event of askStream(deps, input, signal)) send(event);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : "Search failed";
+				console.error("[search] failed", message);
+				if (!signal.aborted) send({ type: "error", message });
+			} finally {
+				try {
+					controller.close();
+				} catch {
+					// The client may have gone away; nothing left to close.
+				}
+			}
+		},
+	});
+	return new Response(stream, {
+		headers: {
+			"content-type": "application/x-ndjson; charset=utf-8",
+			"cache-control": "no-store",
+			"x-accel-buffering": "no",
+		},
+	});
+}
+
+/** GET /api/config: what this deployment can do, without any credentials. */
+export async function handleConfig(): Promise<Response> {
+	const searxng = searxngConfig();
+	const config = judgeConfig(env);
+	return json(
+		200,
+		{
+			ok: true,
+			judge: config ? "model" : "heuristic",
+			models: configuredModels(config).map((model) => ({ id: model.id, label: model.label })),
+			searxng: Boolean(searxng),
+			sources: SOURCES.map((source) => ({ id: source.id, available: sourceAvailable(source, Boolean(searxng)) })),
+		},
+		{ "cache-control": "public, max-age=60" },
+	);
+}

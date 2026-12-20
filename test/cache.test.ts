@@ -1,48 +1,46 @@
-import { describe, expect, it, vi } from 'vitest';
-import { cacheKey, cachedSearch, cacheTtl, memoryCache } from '@/lib/cache';
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { hashKey, memoryLaneCache, once } from "../src/search/cache.ts";
 
-describe('cachedSearch', () => {
-  it('bypasses v1 entries and preserves publication dates on cache hits', async () => {
-    const cache = memoryCache();
-    await cache.put('v1|google|x|any|||8', JSON.stringify([{ title: 'old', link: 'https://a.com', snippet: '' }]));
-    const results = [{ title: 'new', link: 'https://a.com', snippet: '', published_date: '2026-09-18T10:00:00Z' }];
-    const run = vi.fn(async () => results);
-    expect(await cachedSearch(cache, { query: 'x' }, run)).toEqual({ results, cached: false });
-    expect(await cachedSearch(cache, { query: 'x' }, run)).toEqual({ results, cached: true });
-    expect(run).toHaveBeenCalledOnce();
-  });
+test("the memory cache stores by key and forgets after its time", async () => {
+	const cache = memoryLaneCache();
+	await cache.put("a", "one", 60);
+	await cache.put("b", "two", 0);
+	assert.equal(await cache.get("a"), "one");
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	assert.equal(await cache.get("b"), null);
+	assert.equal(await cache.get("missing"), null);
+});
 
-  it('runs once, then serves the same params from the cache with a window-based ttl', async () => {
-    const cache = memoryCache();
-    const run = vi.fn(async () => [{ title: 't', link: 'https://a.com', snippet: 's' }]);
-    const params = { query: 'Bun 1.3', service: 'google', timeRange: 'week' as const };
-    const first = await cachedSearch(cache, params, run);
-    const second = await cachedSearch(cache, { ...params, query: ' bun 1.3 ' }, run);
-    expect(first.cached).toBe(false);
-    expect(second.cached).toBe(true);
-    expect(run).toHaveBeenCalledTimes(1);
-    expect(cacheTtl(params)).toBe(3600);
-    expect(cacheKey(params)).not.toBe(cacheKey({ ...params, timeRange: 'day' }));
-  });
-  it('waits for cache writes and keeps results when storage fails', async () => {
-    const results = [{ title: 't', link: 'https://a.com', snippet: 's' }];
-    let finish!: () => void;
-    const put = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
-    let settled = false;
-    const response = cachedSearch({ get: async () => null, put }, { query: 'x' }, async () => results)
-      .then((value) => { settled = true; return value; });
-    await vi.waitFor(() => expect(put).toHaveBeenCalledOnce());
-    expect(settled).toBe(false);
-    finish();
-    expect((await response).results).toEqual(results);
-    const broken = { get: async () => { throw new Error('Unavailable'); }, put: async () => { throw new Error('Unavailable'); } };
-    expect((await cachedSearch(broken, { query: 'x' }, async () => results)).results).toEqual(results);
-  });
-  it('does not cache empty results' , async () => {
-    const cache = memoryCache();
-    const run = vi.fn(async () => []);
-    await cachedSearch(cache, { query: 'x', timeRange: undefined }, run);
-    await cachedSearch(cache, { query: 'x', timeRange: undefined }, run);
-    expect(run).toHaveBeenCalledTimes(2);
-  });
+test("once shares one run of the work between callers that arrive together", async () => {
+	let runs = 0;
+	const work = () =>
+		new Promise<number>((resolve) => {
+			runs += 1;
+			setTimeout(() => resolve(runs), 5);
+		});
+	const results = await Promise.all([once("k", work), once("k", work), once("k", work)]);
+	assert.deepEqual(results, [1, 1, 1]);
+	// After it settles, a later caller starts fresh.
+	assert.equal(await once("k", work), 2);
+	assert.equal(runs, 2);
+});
+
+test("a failure is handed to every waiter and not remembered", async () => {
+	const fail = async () => {
+		throw new Error("engine down");
+	};
+	await assert.rejects(once("f", fail), /engine down/);
+	await assert.rejects(once("f", fail), /engine down/);
+	let ok = false;
+	await once("f", async () => {
+		ok = true;
+	});
+	assert.equal(ok, true);
+});
+
+test("hashKey is stable and differs for different keys", () => {
+	assert.equal(hashKey("v1|direct:yahoo|en"), hashKey("v1|direct:yahoo|en"));
+	assert.notEqual(hashKey("v1|direct:yahoo|en"), hashKey("v1|direct:yahoo|zh-CN"));
+	assert.match(hashKey("anything"), /^[0-9a-z]{7,}[0-9a-z]+$/);
 });

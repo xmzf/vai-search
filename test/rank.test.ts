@@ -1,58 +1,103 @@
-import { describe, expect, it } from 'vitest';
-import { canonicalUrl, clusterItems, compareItems, titleKey, type RankedItem } from '@/lib/rank';
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { mergeItems } from "../src/search/merge.ts";
+import { canonicalUrl, clusterItems, compareItems, titleKey } from "../src/search/rank.ts";
+import { EMPTY_PLACEMENT, place } from "../src/search/stable-order.ts";
+import { row } from "./helpers.ts";
 
-function item(partial: Partial<RankedItem> & { id: string }): RankedItem {
-  return {
-    source: 'google',
-    title: 'Title',
-    url: `https://example.com/${partial.id}`,
-    snippet: '',
-    ageHours: null,
-    relevance: 0.5,
-    ranked: true,
-    freshness: 0.5,
-    position: 1,
-    engines: ['google'],
-    ...partial,
-  };
-}
+test("compareItems: scored rows first, then on-topic score, then agreement, then engine rank", () => {
+	const scored = row({ id: "a", relevance: 0.6, position: 3 });
+	const better = row({ id: "b", relevance: 0.9, position: 9 });
+	const agreed = row({ id: "c", relevance: 0.9, position: 9, engines: ["x", "y"] });
+	const unscored = row({ id: "d", relevance: 1, ranked: false, position: 1 });
 
-describe('titleKey', () => {
-  it('drops site suffixes', () => {
-    expect(titleKey('Should I move away from Bun? - Reddit')).toBe(titleKey('Should I move away from Bun?'));
-    expect(titleKey('Bear 2.10: Hello SiriAI : r/bearapp - Reddit')).toBe('bear 2 10 hello siriai');
-  });
+	assert.deepEqual([unscored, better, scored, agreed].sort((x, y) => compareItems(x, y, "best")).map((item) => item.id), ["c", "b", "a", "d"]);
+	assert.ok(compareItems(agreed, better, "best") < 0);
+	assert.ok(compareItems(row({ id: "p", position: 2 }), row({ id: "q", position: 5 }), "best") < 0);
 });
 
-describe('canonicalUrl', () => {
-  it('normalizes host, trailing slash and query', () => {
-    expect(canonicalUrl('https://www.reddit.com/r/bun/comments/1/x/?utm_source=1#top')).toBe(
-      'reddit.com/r/bun/comments/1/x'
-    );
-    expect(canonicalUrl('https://twitter.com/a/status/1')).toBe('x.com/a/status/1');
-    expect(canonicalUrl('https://www.youtube.com/watch?v=abc&feature=share')).toBe('youtube.com/watch?v=abc');
-    expect(canonicalUrl('https://www.youtube.com/watch?v=abc')).not.toBe(canonicalUrl('https://www.youtube.com/watch?v=xyz'));
-  });
+test("compareItems in newest mode puts the known, younger date first and unknown age last", () => {
+	const old = row({ id: "old", ageHours: 100, relevance: 1 });
+	const fresh = row({ id: "fresh", ageHours: 2, relevance: 0.2 });
+	const undated = row({ id: "undated", ageHours: null, relevance: 1 });
+	assert.deepEqual([old, undated, fresh].sort((x, y) => compareItems(x, y, "newest")).map((item) => item.id), ["fresh", "old", "undated"]);
+	assert.deepEqual([old, fresh].sort((x, y) => compareItems(x, y, "best")).map((item) => item.id), ["old", "fresh"]);
 });
 
-describe('clusterItems', () => {
-  it('orders by composite and groups duplicates', () => {
-    const a = item({ id: 'a', relevance: 0.9, title: 'Bun 1.3 released' });
-    const b = item({ id: 'b', relevance: 0.2, title: 'Hair bun tutorial' });
-    const c = item({ id: 'c', relevance: 0.8, title: 'Bun 1.3 released - Reddit', url: 'https://reddit.com/x' });
-    const clusters = clusterItems([b, a, c]);
-    expect(clusters.map((cl) => cl.lead.id)).toEqual(['a', 'b']);
-    expect(clusters[0]!.others.map((o) => o.id)).toEqual(['c']);
-  });
-  it('orders by the shown percentage, then engine agreement, then engine rank', () => {
-    const a = item({ id: 'a', relevance: 0.84, freshness: 0.1, position: 5 });
-    const b = item({ id: 'b', relevance: 0.78, freshness: 1, position: 1, engines: ['google', 'duckduckgo'] });
-    const c = item({ id: 'c', relevance: 0.841, position: 1 });
-    expect([b, a, c].sort((x, y) => compareItems(x, y, 'best')).map((i) => i.id)).toEqual(['c', 'a', 'b']);
-    const old = item({ id: 'old', relevance: 0.9, ageHours: 100 });
-    const fresh = item({ id: 'fresh', relevance: 0.6, ageHours: 2 });
-    const unknown = item({ id: 'unknown', relevance: 0.95, ageHours: null });
-    expect([old, unknown, fresh].sort((x, y) => compareItems(x, y, 'newest')).map((i) => i.id)).toEqual(['fresh', 'old', 'unknown']);
-  });
+test("titleKey and canonicalUrl see through decoration and tracking", () => {
+	assert.equal(titleKey("Rate Limiting - Stack Overflow"), "rate limiting");
+	assert.equal(titleKey("Tokio: r/rust"), "tokio");
+	assert.equal(canonicalUrl("https://www.example.test/a/?utm_source=x&id=7#top"), "example.test/a?id=7");
+	assert.equal(canonicalUrl("https://twitter.com/name"), "x.com/name");
+	assert.equal(canonicalUrl("not a url"), "not a url");
 });
 
+test("clusterItems folds the same story from several engines into one lead", () => {
+	const lead = row({ id: "lead", title: "Tokio async runtime", url: "https://tokio.rs/", relevance: 0.9, engines: ["yahoo"] });
+	const same = row({ id: "same", title: "Tokio async runtime - Reddit", url: "https://tokio.rs/?utm_medium=rss", relevance: 0.7, engines: ["brave"] });
+	const distinct = row({ id: "distinct", title: "Async Rust book", url: "https://rust-lang.github.io/async-book/", relevance: 0.6 });
+	const imageA = row({ id: "image-a", kind: "image", title: "Cat", url: "https://img.test/cat.jpg" });
+	const imageB = row({ id: "image-b", kind: "image", title: "Cat", url: "https://img.test/other-cat.jpg" });
+
+	const clusters = clusterItems([distinct, same, lead, imageA, imageB]);
+	assert.deepEqual(
+		clusters.map((cluster) => [cluster.lead.id, cluster.others.map((item) => item.id)]),
+		[
+			["lead", ["same"]],
+			["distinct", []],
+			["image-a", []],
+			["image-b", []],
+		],
+	);
+});
+
+test("mergeItems folds a repeated URL: engines unioned, best relevance and rank kept, the dated row supplies the date", () => {
+	const first = row({ id: "first", url: "https://tokio.rs/", relevance: 0.5, position: 4, engines: ["duckduckgo"], snippet: "short" });
+	const second = row({
+		id: "second",
+		url: "https://tokio.rs/",
+		relevance: 0.8,
+		ranked: true,
+		position: 2,
+		engines: ["yahoo"],
+		snippet: "a longer and more informative snippet",
+		publishedDate: "2026-12-01",
+		ageHours: 400,
+		freshness: 0.1,
+		icon: "data:image/png;base64,AA",
+	});
+	const separate = row({ id: "separate", url: "https://example.test/x" });
+
+	const merged = mergeItems([first, separate], [second, separate]);
+	assert.equal(merged.length, 2);
+	const fold = merged[0]!;
+	assert.equal(fold.id, "first");
+	assert.deepEqual([...fold.engines].sort(), ["duckduckgo", "yahoo"]);
+	assert.equal(fold.relevance, 0.8);
+	assert.equal(fold.position, 2);
+	assert.equal(fold.publishedDate, "2026-12-01");
+	assert.equal(fold.ageHours, 400);
+	assert.equal(fold.snippet, "a longer and more informative snippet");
+	assert.equal(fold.icon, "data:image/png;base64,AA");
+});
+
+test("place keeps rows the reader has seen where they are and inserts newly scored rows by score", () => {
+	const a = row({ id: "a", relevance: 0.9 });
+	const b = row({ id: "b", relevance: 0.5 });
+	const before = place(EMPTY_PLACEMENT, [a, b], "best", false);
+	assert.deepEqual(before.order, ["a", "b"]);
+
+	// A row that arrived unscored waits at the bottom...
+	const fresh = row({ id: "fresh", relevance: 0, ranked: false });
+	const waiting = place(before, [a, b, fresh], "best", false);
+	assert.deepEqual(waiting.order, ["a", "b", "fresh"]);
+
+	// ...and moves up once scored, without disturbing the rows already placed.
+	const scored = { ...fresh, relevance: 0.7, ranked: true };
+	const after = place(waiting, [a, b, scored], "best", false);
+	assert.deepEqual(after.order, ["a", "fresh", "b"]);
+
+	const newest = place(after, [a, b, { ...scored, ageHours: 1 }], "newest", true);
+	assert.deepEqual(newest.order, ["fresh", "a", "b"]);
+	assert.equal(newest.placed.has("fresh"), true);
+});

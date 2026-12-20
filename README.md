@@ -1,164 +1,198 @@
-# Jev Search
+# vAI Search
 
-[![Jev Search homepage](public/og-home.png)](https://jev.s1.dev)
+免费、多引擎、不追踪的搜索。输入一句话，它判断你想找什么，同时去合适的来源取回结果，去重、排序后按谷歌式的版面呈现。
 
-Search the web in plain language. [TypeSafe's Jev](https://typesafe.ai) chooses sources, time ranges and search terms, then ranks the results returned through [Search1API](https://www.search1api.com). You get links and snippets, with visible relevance scores and editable filters. No generated answers.
+- 线上地址：**https://s.xmzf.space**
+- 运行在 Cloudflare Workers 上（前端是静态资源，后端是同一个 Worker），世界任何地方都能打开，中国大陆可以直接访问。
+- 搜索管线的思路与部分代码来自开源项目 [Jev Search](https://github.com/superagents-lab/jev-search)（MIT，Copyright © 2026 Search1API）；付费的 Search1API 后端被换成了一组免费、无需密钥、非中国大陆厂商的搜索引擎。
 
-**[Try Jev Search](https://jev.s1.dev)**
+## 界面与体验
 
-Install it from the browser as an app (Add to Home Screen on iOS, Install app on Chrome and Edge). Searches still need a network connection; the installed app caches only an offline page, not results.
+- **谷歌式布局**：首页是居中的标志与一条胶囊搜索框；结果页是紧凑的页头（标志 + 搜索框 + 设置）、标签页（全部 / 网页 / 资讯 / 图片 / 视频 / 学术 / 代码）、可展开的“工具与筛选”条，以及左对齐的结果列和右侧知识面板。
+- **Material Design 3**：整套颜色令牌由 `scripts/tokens.mjs` 从一个种子色（`#5b5ce2`）生成（TONAL_SPOT 方案，浅色与深色两套）；形状、层级、字体比例、状态层与动效都是 MD3 的写法。图标来自 Material Symbols，打包成内联路径，没有图标字体。
+- **中英双语**：默认跟随浏览器语言（中文→简体中文，其余→English），设置里可随时切换；深色 / 浅色 / 跟随系统同样在设置里切换，只保存在本机。
+- **为中国大陆访问而做的取舍**：没有任何外部字体或 CDN；搜索结果里的 Wikipedia、YouTube 图片由 Worker 代理（`/api/image`）；站点图标由 `/api/favicon` 代理，取不到时显示首字母头像。
+- **流式结果**：每个来源一条独立通道，结果边到边显示；已经出现的行不会跳动（稳定排序），同一网址被多个引擎找到时合并为一条并标注。
 
-Built by Search1API. This is an independent project, not an official TypeSafe product.
+## 结果从哪里来
 
-## How it works
+全部是免费、无需密钥、不是中国大陆厂商的搜索引擎：
 
-1. **Understand.** Jev answers typed questions about your request. The application uses those judgments to choose a query, sources and a time range. You can override the source and time chips.
-2. **Search.** Google, DuckDuckGo and Yandex search the open web. Hacker News, Reddit and GitHub each combine a Google site-restricted search with their dedicated engine (Hacker News uses the news endpoint). X, arXiv, YouTube, Wikipedia, IMDb and WeChat use vertical engines. Calls run concurrently; one failed engine does not discard another engine's results.
-3. **Rank.** Jev scores each result for relevance. Results are merged by URL, ordered by relevance, engine agreement and original rank, and streamed as each lane finishes. Lower-scoring results are grouped separately. A failed source shows a warning rather than a zero-result count.
-
-Try “Rust async runtimes on Hacker News this month”, “What do Reddit users think of the Framework laptop?”, or “New papers on speculative decoding”. These are plain-language requests, not hardcoded filters; the last one names no source or time and lets Jev choose. Model choices and provider coverage can vary.
-
-Each request is sent to both providers: the Jev provider reads it and Search1API searches with the query derived from it. Jev Search itself does not store queries or result clicks.
-
-The application streams newline-delimited JSON from `POST /api/ask`: `intent` (including `judge`, the Jev provider that answered), `found` (progress counts), `lane` (ranked results), and `done`. Each engine has a 15-second deadline within an overall 30-second request deadline. Google may start speculatively while Jev interprets the question. Successful, non-empty engine responses are cached for 10 minutes to 6 hours, depending on the time window.
-
-The optional `s` source list is capped at the number of supported sources (currently 12 entries before filtering). Longer lists return HTTP 400 before any provider calls. Repeated valid sources are merged, preserving their first occurrence, so repeating a source cannot multiply search or ranking calls. Selecting all supported sources remains allowed.
-
-## Local development
-
-Requires Node.js 22.12+ and pnpm 10.8.0. Obtain an API key from [Search1API](https://www.search1api.com) and credentials for at least one Jev provider: [TypeSafe](https://typesafe.ai), [Cloudflare Workers AI](https://developers.cloudflare.com/ai/models/typesafe/jev/) or [Vercel AI Gateway](https://vercel.com/ai-gateway/models/jev); see [Jev providers](#jev-providers).
-
-```bash
-git clone https://github.com/superagents-lab/jev-search.git
-cd jev-search
-corepack enable
-pnpm install --frozen-lockfile
-cp .dev.vars.example .dev.vars
-# Set SEARCH1API_API_KEY and at least one Jev provider key in .dev.vars.
-pnpm dev
-```
-
-Open http://localhost:3030. Local development uses local KV and rate-limit bindings; the Workers AI binding is remote and uses your `wrangler login` session. Keep `.dev.vars` private; it is ignored by Git. `.env.example` is provided as a variable reference, but `.dev.vars` is the documented local configuration.
-
-```bash
-pnpm generate-routes
-pnpm cf-typegen
-pnpm test
-pnpm build
-pnpm exec wrangler deploy --dry-run
-```
-
-Tests mock providers and do not need API keys. Building does not call any provider. `worker-configuration.d.ts` is generated from the Wrangler configuration and `.dev.vars.example`; regenerate it after changing bindings or secrets.
-
-## Deploy to Cloudflare Workers
-
-The application uses TanStack Start, React and the Cloudflare Vite plugin. You need a Cloudflare account with Workers and KV enabled.
-
-1. Run `pnpm exec wrangler login`.
-2. In `wrangler.jsonc`, choose a Worker `name`. Remove `routes` to use a `workers.dev` URL, or replace `jev.s1.dev` with a domain in your Cloudflare account. Update the origin in `src/lib/seo.ts`, `public/robots.txt` and `public/sitemap.xml` to match your deployment. Remove or replace the Cloudflare Web Analytics snippet in `src/routes/__root.tsx`; the committed token belongs to the hosted demo.
-3. Run `pnpm exec wrangler kv namespace create jev-search-cache` and replace the `CACHE` namespace ID with the returned ID. The committed ID belongs to the hosted demo; it is not a credential.
-4. Choose a unique rate-limit `namespace_id` in your account. The default limit is 10 searches per IP per minute per Cloudflare location; it is not a global spending cap. Searches triggered by source or time filter changes count toward the same limit. `CACHE` and `SEARCH_RATE_LIMIT` are optional; regenerate types after changing bindings.
-5. Upload your own provider keys and deploy:
-
-```bash
-pnpm exec wrangler secret put SEARCH1API_API_KEY
-pnpm exec wrangler secret put TYPESAFE_API_KEY   # or another Jev provider, see Jev providers below
-pnpm cf-typegen
-pnpm test
-pnpm run deploy:dry-run
-pnpm run deploy
-```
-
-Wrangler can create the Worker when uploading its first secret. Provider keys stay in Cloudflare secrets and are never included in the browser bundle. Each search can make several billable provider calls. Configure provider spending limits for a public deployment; the same-origin check is a browser boundary, not authentication.
-
-### Jev providers
-
-Jev is available from three services that answer the same questions. Any one of them is enough; the others are optional fallbacks.
-
-| Provider | How it is called | What it needs |
+| 标签页 | 来源 | 方式 |
 | --- | --- | --- |
-| `typesafe` | TypeSafe's own API, `api.typesafe.ai/v1/systemone` | `TYPESAFE_API_KEY` secret |
-| `vercel` | Vercel AI Gateway, model `typesafe-ai/jev` | `AI_GATEWAY_API_KEY` secret |
-| `cloudflare` | Workers AI binding `AI` in `wrangler.jsonc`, model `typesafe/jev` | Nothing; billed to your Cloudflare AI Gateway credits |
+| 网页 | **Yahoo! JAPAN**（Google 级索引、直链）、**DuckDuckGo**、**Brave Search**、Mwmbl、BoardReader、**Wikipedia** | Yahoo! JAPAN 经 VPS 网关白名单中转，由 Worker 解析；DuckDuckGo / Brave / Mwmbl / BoardReader 由 VPS 上的自建 SearXNG 提供；Brave 的跳转链接由 Worker 还原为真实网址；Wikipedia 由 Worker 直连 API |
+| 资讯 | **Bing News**（默认）、DuckDuckGo News（需在“来源”里手动勾选） | SearXNG |
+| 图片 | **Bing 图片**、Openverse、Wikimedia Commons | SearXNG |
+| 视频 | **YouTube**、**Bing 视频**（默认）、DuckDuckGo 视频（手动勾选） | SearXNG |
+| 学术 | **arXiv**、**论文数据库**（Crossref、Semantic Scholar、OpenAlex、Europe PMC）、PubMed（手动） | SearXNG |
+| 代码 | **GitHub**、**Stack Overflow**、**MDN**、**npm**、**crates.io** | SearXNG / npm 由 Worker 直连 |
 
-Configuration is read from the Worker environment. Secrets are uploaded with `wrangler secret put` and belong to one deployment; `vars` are committed defaults in `wrangler.jsonc`.
+为什么需要一台 VPS：Cloudflare Workers 自己的 `fetch` 拿不到浏览器级的 TLS 指纹，DuckDuckGo、Brave、Bing 系列、YouTube 等会把它挡掉；而 Yahoo! JAPAN 反过来会拒绝 Cloudflare 的网络。所以：
 
-| Variable | Kind | Default | Meaning |
-| --- | --- | --- | --- |
-| `SEARCH1API_API_KEY` | secret, required | | Search1API key used for every engine call. |
-| `JEV_PROVIDERS` | secret, optional | `typesafe` | Enabled Jev providers in order of preference, comma-separated, e.g. `vercel,typesafe,cloudflare`. Providers not listed stay off even when their credentials exist. The first listed provider with credentials is primary; the rest are fallbacks. A listed provider without credentials is skipped. |
-| `TYPESAFE_API_KEY` | secret | | Enables `typesafe`. |
-| `AI_GATEWAY_API_KEY` | secret | | Enables `vercel`. Create it in the Vercel dashboard under AI Gateway. |
-| `TYPESAFE_MODEL` | var | `jev-latest` | Model ID sent to TypeSafe. |
-| `AI_GATEWAY_MODEL` | var | `typesafe-ai/jev` | Model ID sent to Vercel AI Gateway. |
-| `CLOUDFLARE_AI_MODEL` | var | `typesafe/jev` | Model ID run through the Workers AI binding. |
-
-A fresh deployment with only `SEARCH1API_API_KEY` and `TYPESAFE_API_KEY` uses TypeSafe alone. To add fallbacks, upload the extra credentials and set the order:
-
-```bash
-pnpm exec wrangler secret put AI_GATEWAY_API_KEY
-echo "vercel,typesafe,cloudflare" | pnpm exec wrangler secret put JEV_PROVIDERS
+```
+浏览器 ──HTTPS──▶ Cloudflare（Worker：/api/*、静态页面）
+                      │  fetch
+                      ├──▶ 直连 API：Wikipedia、Hacker News、npm、Google 联想词、图标/图片服务
+                      └──▶ Cloudflare Tunnel ──▶ VPS（用户的用户态进程，无 root）
+                                                     ├─ gateway.mjs      密钥校验、全局每分钟限额、白名单中转（/relay）
+                                                     ├─ SearXNG          以浏览器指纹抓取引擎，输出 JSON
+                                                     └─ cloudflared      只出不进，无需开放 VPS 端口
 ```
 
-A request moves to the next provider only when the current one fails with HTTP 402 (no credit), 429 (throttled) or 5xx. Client errors such as 400 or 401 are not retried, and nothing is retried after the request is cancelled. Each hop is logged as `[jev] <provider> returned HTTP <status>; retrying with <next>`, and the `intent` event's `judge` field names the provider that answered.
+## 目录
 
-Provider notes:
+```
+src/                     Worker 后端（TypeScript，由 cf build 打包）
+  worker.ts              路由：/api/* 与 /healthz；其余请求交给静态资源
+  pipeline.ts            流式搜索管线：判官 → 每来源一条通道 → 重排 → NDJSON 事件
+  api/                   search（POST，NDJSON）、suggest、favicon、image、config、校验与同源头校验
+  judge/                 判官接口；启发式判官（内置，永远可用）；System One 决策模型客户端（Jev 等）
+  search/                来源表、SearXNG 适配器、Yahoo! JAPAN 解析、Brave 链接还原、直连引擎、排序/合并/稳定序/新鲜度/缓存
+web/                     前端（Preact + Vite，无路由库）
+  app.tsx, router.ts     地址栏即状态：/search?q=…&v=…&w=…&s=…&p=…&o=newest
+  store.ts, prefs.ts     极小的外部 store、主题与语言偏好
+  i18n.ts                中英文案表
+  search/                流式读取、搜索会话状态（复用后端的合并与排序规则）
+  components/            首页、结果页、筛选条、结果行、图片网格、视频卡片、知识面板、关于页…
+  icons.ts               Material Symbols 内联路径（由 scripts/icons.mjs 生成）
+  styles/                tokens.css（生成）、base.css、app.css
+deploy/vps/              部署到 VPS 的文件：gateway.mjs、settings.yml、systemd 用户服务、env 示例
+scripts/                 tokens.mjs（颜色令牌）、icons.mjs（图标）、headers.mjs（CSP 等响应头）、search-once.ts（命令行搜索）
+test/                    单元测试（node --test，模拟网络，63 个）
+public/                  favicon.svg、manifest、robots.txt、_headers（生成）
+cloudflare.config.ts     Worker 的唯一配置：名称、域名、绑定、静态资源
+```
 
-- **TypeSafe** bills per token to your TypeSafe organization. Enable auto-reload there if it is your primary provider; without credit it returns 402.
-- **Vercel** free-tier teams are rate-limited per model and return 429 after a few requests. Purchasing any AI Gateway credit moves the team to the paid tier, which removes the gateway's own limits. Jev is listed at no charge for input and output tokens on either tier; set a budget in Vercel in case that listing changes. The gateway's `boolean` answers map to TypeSafe's `noul` probabilities, and TypeSafe's confidence is read from the gateway's provider metadata.
-- **Cloudflare** runs the model through the Workers AI binding, so it needs no key. Jev is a third-party model billed to Cloudflare AI Gateway prepaid credits; without a balance the binding fails with "Insufficient AI Gateway credits", which this app treats as 402. Local `pnpm dev` calls Workers AI remotely through your `wrangler login` session. Remove the `ai` block from `wrangler.jsonc` to drop this provider entirely.
+## 开发
 
-`.dev.vars.example` lists every secret and is also the input for `pnpm cf-typegen`, so the generated `worker-configuration.d.ts` does not depend on a developer's private `.dev.vars`. Add new secrets there first.
+需要 Node.js ≥ 22（本项目在 24 上开发），以及 pnpm。
 
-GitHub Actions validates pull requests and pushes with tests, type generation and a production build. The hosted demo deploys through Cloudflare Workers Builds when changes are pushed to `main`.
+```sh
+pnpm install
+pnpm dev          # 本地 cf dev（读取 .dev.vars）
+pnpm typecheck    # cf workers types + 三个子项目分别 tsc（Worker / 前端 / 测试）
+pnpm test         # node --test，全部单元测试
+pnpm build        # 生成 _headers，再 cf build（Vite 构建前端与 Worker）
+pnpm deploy       # pnpm build && cf deploy --prebuilt
+pnpm tokens       # 重新生成 web/styles/tokens.css（--seed "#rrggbb" 可换品牌色）
+pnpm icons        # 重新生成 web/icons.ts
+```
 
-For Cloudflare's Git integration, use these settings:
+关于 `cf` 版本：本项目的 `cloudflare.config.ts` 使用 `cf/config` 的 **v1 Build Output**，在 `package.json` 里固定了 `cf@1.2.0` 和 `@cloudflare/vite-plugin@2.2.0`。如果全局 `cf` 还是更早的 1.0 beta（只认 v0 Build Output），`cf build` 会报 “no root config found at .cloudflare/output/v0/config.json”。请升级全局 CLI（`npm i -g cf@latest`），或者只用项目内的版本（`pnpm exec cf …` / Windows 下 `node_modules\.bin\cf.cmd …`）。
 
-| Setting | Value |
+命令行快速看一眼管线（读取 `.dev.vars` 里的 `SEARXNG_URL` 与 `SEARXNG_KEY`）：
+
+```sh
+node scripts/search-once.ts "cloudflare workers rate limits" all week 2
+```
+
+## 密钥与环境变量
+
+Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
+
+| 名称 | 类型 | 说明 |
+| --- | --- | --- |
+| `SEARXNG_URL` | 文本 | VPS 网关的隧道地址，默认 `https://s-api.xmzf.space` |
+| `SEARXNG_KEY` | 密钥 | Worker 与网关共享的访问密钥（请求头 `x-vai-key`）。`.dev.vars` 里填，部署时 `--secrets-file .dev.vars` 上传 |
+| `SEARCH_RATE_LIMIT` | Rate Limit 绑定 | 每个 IP 每分钟 10 次 `/api/search`；`namespace` 必须是纯数字且在账号内唯一 |
+| `ASSETS` | 静态资源绑定 | 由 `bindings.assets()` 提供，Worker 用它返回页面 |
+
+复制 `.dev.vars.example` 为 `.dev.vars`（已 gitignore）并填写。VPS 侧的密钥见 `deploy/vps/env.example`。
+
+## 添加 Jev 模型
+
+判官层是可插拔的。没有配置任何模型时，内置的**启发式判官**回答一切：它用规则判断时间窗口、该查哪些来源、把请求裁成关键词，并按词面覆盖度给结果打分（确定、零成本、即时）。配置模型后，模型先回答；模型未配置、失败或被限流时，**自动回退**到启发式，搜索永远不会因为模型而停下来。
+
+Jev 模型走 System One 协议（`POST {baseUrl}/v1/systemone`）。在 `cloudflare.config.ts` 的 `env` 里取消注释并填上密钥，再部署即可：
+
+```ts
+// cloudflare.config.ts（worker.env 内）
+JEV_PROVIDERS: bindings.text("typesafe"),          // 启用的提供方，按顺序回退，逗号分隔
+TYPESAFE_API_KEY: bindings.secret(),               // 放在 .dev.vars 里，不要提交
+TYPESAFE_BASE_URL: bindings.text("https://…"),     // 可选：自建/兼容端点；默认 https://api.typesafe.ai
+TYPESAFE_MODEL: bindings.text("jev-latest"),       // 可选：模型名，默认 jev-latest
+```
+
+- 支持并已在配置解析中识别的提供方：`typesafe`（Jev，`TYPESAFE_API_KEY`）、`vercel`（Vercel AI Gateway，`AI_GATEWAY_API_KEY`）、`cloudflare`（Workers AI 绑定 `AI`，模型如 `typesafe/jev`、`@cf/cloudflare/clef`）、`clef` / `clef-flash`（同样走 `AI` 绑定）、`openai`（OpenAI Decisions，`OPENAI_API_KEY`）。别名与顺序写在 `src/judge/config.ts`。
+- `/api/config` 会列出可用的模型；`POST /api/search` 可带 `m`（模型 id）指定某一个，不带则用整条链。
+- 验证：部署后访问 `https://s.xmzf.space/api/config`，`judge` 应从 `heuristic` 变成 `model`，`models` 出现对应条目；搜索事件的 `intent.judge` 会显示模型/提供方。
+
+## VPS 后端（用户态，无 root）
+
+VPS 是与朋友共用的，所以后端全部跑在自己的 `$HOME` 下：不装系统包、不用 docker、不碰其它服务、不开放入站端口。
+
+```sh
+# 1. 用户态工具与 SearXNG（Python venv）
+mkdir -p ~/vai-search/bin && cd ~/vai-search
+#    uv（下载到 bin/），SearXNG 从 git master 安装到 venv/：
+#    git clone --depth=1 https://github.com/searxng/searxng.git && venv/bin/pip install -r requirements.txt msgspec setuptools && venv/bin/pip install --no-build-isolation -e .
+#    cloudflared（官方二进制放到 bin/cloudflared）
+
+# 2. 配置文件
+#    把 deploy/vps/gateway.mjs、deploy/vps/settings.yml 复制到 ~/vai-search/
+#    按 deploy/vps/env.example 写 ~/vai-search/env（chmod 600）
+
+# 3. systemd 用户服务
+mkdir -p ~/.config/systemd/user
+cp deploy/vps/systemd/*.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now vai-searxng vai-search-gateway vai-search-tunnel
+loginctl enable-linger "$USER"    # 退出登录后也保持运行
+```
+
+各组件：
+
+- **`settings.yml`**：只保留需要的引擎（`keep_only`，因此不含任何国内引擎）；`limiter: false`、`public_instance: false`，只监听 `127.0.0.1:8888`；输出 JSON；`suspended_times` 调短（被拒绝的引擎几分钟后重试，而不是默认的一整天）。引擎逐个实测后启停，每条都写明了原因。
+- **`gateway.mjs`**：只监听 `127.0.0.1:8081`，校验 `x-vai-key`（SHA-256 + 常量时间比较），只代理 `/search`、`/autocompleter` 和白名单中转 `/relay`；全局每分钟 150 次、并发 48 的上限，防止公网站点的突发流量连累这台共用 IP。
+- **`/relay?url=…`**：只为 `search.yahoo.co.jp/search` 这一条白名单规则服务（HTTPS、无端口、无用户信息），由 VPS 的地址去取页面、把正文交回 Worker 解析。Cloudflare 的网络会被 Yahoo! JAPAN 拒绝，所以这条必须由 VPS 出面。
+- **Cloudflare Tunnel**：`cloudflared tunnel run` 用 `TUNNEL_TOKEN`；隧道主机名（`s-api.xmzf.space`）指向 `http://127.0.0.1:8081`。VPS 只发起出站连接。
+- systemd 单元设置了 `Nice=10`、`MemoryHigh` / `MemoryMax`（SearXNG 300M/450M，网关 96M，隧道 128M），给共用机器的其它服务让路。
+
+## HTTP API
+
+| 方法与路径 | 说明 |
 | --- | --- |
-| Root directory | Repository root (`/`) |
-| Production branch | `main` |
-| Build command | `pnpm run build` |
-| Deploy command | `pnpm exec wrangler deploy` |
-| Node.js version | 22.12+ |
+| `POST /api/search` | 请求体 `{ q, v?, w?, s?, p?, m?, safe?, lang? }`；响应是 NDJSON 流，每行一个事件：`intent` → 若干 `found` / `lane` → `meta` → `done`（出错时为 `error`）。要求同源（`Origin` 与站点一致），每 IP 每分钟 10 次 |
+| `GET /api/suggest?q=&lang=` | 搜索建议：优先 Google suggest，失败时用 VPS 的 `/autocompleter`；缓存 6 小时 |
+| `GET /api/favicon?host=` | 站点图标（DuckDuckGo 图标服务 → Google s2），失败 404，页面回退为首字母头像 |
+| `GET /api/image?url=` | 只代理 `upload.wikimedia.org`、`thumb.wikimedia.org`、`i.ytimg.com`、`img.youtube.com` 图片（其余主机一律 404，不是开放代理） |
+| `GET /api/config` | 部署能力：判官模式、可用模型、各来源是否可用（不含任何密钥） |
+| `GET /healthz` | `{ ok: true, colo }` |
 
-Cloudflare installs dependencies from `pnpm-lock.yaml`. The build creates the Worker and static assets and writes the Wrangler deployment configuration. Keep the existing provider keys in the Worker's runtime secrets; builds do not need them. For manual self-hosting, `pnpm run deploy` combines the build and deploy steps.
+## 设计实现
 
-## Data and limitations
+- **颜色**：`scripts/tokens.mjs` 在 CIELAB 里生成色调调色板（亮度即 L*；色度按 Material 自身调色板校准的 HCT→CIELAB 比率换算，再二分回缩到 sRGB 色域内），套用 TONAL_SPOT（主色、次色、第三色偏移 60°、近中性表面、标准红色误差色），品牌主色/次色比默认更鲜艳一些。输出 `web/styles/tokens.css`：亮色在 `:root`，暗色在 `prefers-color-scheme: dark` 与 `data-theme="dark"` 两个块里，并包含状态层颜色和标志渐变的两端色。
+- **字体**：只有系统字体栈（Windows 的 Segoe UI / Microsoft YaHei UI，macOS 的 PingFang，Android 的默认中文），不请求任何外部字体。
+- **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 33 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
+- **响应头**：`scripts/headers.mjs` 生成 `public/_headers`，其中 Content-Security-Policy 只放行一段内联脚本——`index.html` 里首帧前应用已保存主题的那一行——用它的 SHA-256 哈希放行，哈希由脚本从 `index.html` 现算，两者不会漂移。Worker 为所有动态响应再加 `nosniff`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy`、`COOP`。
+- **无障碍**：语义化地标与标签、搜索框 combobox + listbox 键盘导航（↑/↓/Enter/Esc）、`/` 聚焦搜索框、可见焦点环、`prefers-reduced-motion` 下关闭动画。
 
-- Search requests go to Search1API and to the Jev provider that answers them: TypeSafe directly, or Cloudflare Workers AI or Vercel AI Gateway, which forward to TypeSafe. The Jev provider also receives result titles and snippets for relevance scoring. Search1API queries the selected engines.
-- Cloudflare KV stores query-derived cache keys and result snippets for the configured TTL. Removing `CACHE` disables this cache.
-- The application does not record search text, inferred queries or result clicks in its own analytics.
-- The hosted demo loads a [Cloudflare Web Analytics](https://developers.cloudflare.com/web-analytics/) beacon for page views, visits, referrers, country, browser and page-load metrics. It does not use cookies and does not record URL query strings, so search terms in `/search?q=` are not stored there. Self-hosters can remove the snippet in `src/routes/__root.tsx`.
-- The rate limiter uses the client IP. Cloudflare Workers request logging is enabled separately in the configuration; invocation logs include request URLs, which may contain the search query.
-- The page loads a font from Google Fonts. Result links lead to third-party sites.
-- Production builds register a service worker so the app can be installed. It intercepts only top-level navigations when the network fails, and never `/api/ask`. Local `pnpm dev` does not register it, so Vite's module reload keeps working.
-- The sitemap lists only `https://jev.s1.dev/`. `/search` pages send `noindex, follow` so example queries and user searches are not indexed as separate documents. `robots.txt` does not `Disallow: /search`, so crawlers can still see that directive.
-- Relevance percentages are model judgments, not verified accuracy. Search snippets may be incorrect, incomplete or stale. Date filtering and Newest sorting prefer Search1API's `published_date`, falling back to snippet dates when unavailable. Day-only dates are displayed as calendar dates and filtered with allowance for the unknown time of day; unknown dates can remain. Selecting and ranking existing results does not verify their claims.
+## 测试
 
-## Project layout
+```sh
+pnpm test
+```
 
-| Path | Responsibility |
-| --- | --- |
-| `src/lib/sources.ts` | Sources, engine mappings and time windows |
-| `src/lib/candidates.ts` | Search-query candidates |
-| `src/lib/typesafe.ts` | Typed intent and relevance judgments |
-| `src/lib/judge-config.ts` | Jev provider chain built from environment variables and bindings |
-| `src/lib/search1api.ts` | Search provider client and engine deadlines |
-| `src/lib/pipeline.ts` | Concurrent search and ranking stream |
-| `src/lib/cache.ts` | Per-engine response cache |
-| `src/lib/rank.ts`, `merge.ts` | Ordering, grouping and URL deduplication |
-| `src/lib/use-ask.ts` | Client stream consumer |
-| `src/lib/seo.ts` | Hosted origin, canonical URL and search-page robots |
-| `src/routes/api/ask.ts` | Search endpoint, origin validation and rate limiting |
-| `public/robots.txt`, `public/sitemap.xml` | Crawl hints for the homepage only |
-| `src/server/` | Cloudflare bindings |
-| `test/` | Provider-independent regression tests |
+63 个单元测试（`node --test` 直接跑 TypeScript），全部模拟 `fetch`：文本与时间解析、Yahoo! JAPAN 页面解析、Brave 链接还原（302 与“即将跳转”页两种形态）、SearXNG 结果映射（含 Bing、Stack Overflow、crates.io 等各站字段）、排序/聚类/合并/稳定序、启发式判官与回退、请求校验、判官配置与模型选择、缓存去重、以及用假后端跑完整流式管线的顺序与缓存测试。
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [SECURITY.md](SECURITY.md) for vulnerability reporting.
+## 隐私
 
-## License and attribution
+- Workers 的可观测性关闭了逐次请求日志（`invocationLogs: false`），并抹去请求 URL 里的查询词（`redactQueryString: true`）。
+- 查询只短暂存在于内存与边缘缓存（同一来源同一查询的结果缓存 6 小时，近期时间窗口的缓存更短），用于加速重复搜索；没有数据库、没有账号、不建立用户画像。
+- 前端不加载任何第三方脚本、字体或分析工具；主题与语言偏好只存在浏览器 `localStorage`。
 
-Application code is [MIT licensed](LICENSE). TypeSafe and Jev names and brand assets belong to their respective owners and are not included in this project's MIT license.
+## 已知限制
 
-The favicon and Apple Touch Icon come from the icon links on [typesafe.ai](https://typesafe.ai/): [favicon](https://framerusercontent.com/images/aNFzSFxM4fjICmnibw7npfZjcQ.png) and [Apple Touch Icon](https://framerusercontent.com/images/kcuF2BEp5XaVfkmFB634IPRKQH0.png). The PWA icons in `public/` are resized from the Apple Touch Icon. Most source icons use [Simple Icons](https://simpleicons.org). Google uses the four-colour G; Yandex uses the official 2021 mark (white Я in a red circle). Interface icons use [Lucide](https://lucide.dev). For your own branding, replace the icons in `public/` and update `src/components/wordmark.tsx`, `public/manifest.webmanifest` and the page metadata.
+- 这些来源是公开站点而不是付费接口，都会按 IP 限流：DuckDuckGo 偶尔弹出验证（“暂时限制了访问”）、Brave 偶尔 429，此时相应来源会缺席，页面底部如实说明，其余来源照常工作。Brave Search 的搜索结果改为加密跳转链接后，链接还原依赖它的跳转端点，最多还原 10 条/次。
+- Bing 网页搜索、Google、Startpage、Qwant、Mojeek 从这台 VPS 实测定向到本项目的网络均被拒绝，因此没有启用（`deploy/vps/settings.yml` 里保留了停用条目与原因，方便日后复测）。
+- 翻页对 Yahoo! JAPAN 与 SearXNG 来源有效；深层页面的结果质量取决于引擎本身。
+- 结果中的链接、图片和视频属于各自网站；本站只提供索引与跳转。
+
+## 许可与致谢
+
+本项目以 MIT 许可发布，见 [LICENSE](LICENSE)。
+
+- [Jev Search](https://github.com/superagents-lab/jev-search)：搜索管线、排序与判官层设计及部分代码，MIT，Copyright © 2026 Search1API。
+- [SearXNG](https://github.com/searxng/searxng)：以独立进程部署在 VPS 上，AGPL-3.0。
+- [Material Symbols](https://fonts.google.com/icons)：界面图标，Apache-2.0。
+- [Preact](https://preactjs.com)：前端框架，MIT。

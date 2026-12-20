@@ -1,0 +1,18 @@
+[Unit]
+Description=vAI Search - key-guarded gateway (127.0.0.1:8081 -> SearXNG)
+After=vai-searxng.service
+Wants=vai-searxng.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/vai-search
+EnvironmentFile=%h/vai-search/env
+ExecStart=/usr/local/bin/node %h/vai-search/gateway.mjs
+Restart=always
+RestartSec=3
+
+Nice=5
+MemoryMax=96M
+
+[Install]
+WantedBy=default.target

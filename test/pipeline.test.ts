@@ -1,240 +1,227 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runSearch } from '@/lib/pipeline';
-import { memoryCache } from '@/lib/cache';
-import { compareItems } from '@/lib/rank';
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { askStream, runSearch, type PipelineDeps, type SearchEvent, type SearchInput } from "../src/pipeline.ts";
+import { HeuristicJudge } from "../src/judge/heuristic.ts";
+import { clearMemoryCache, memoryLaneCache } from "../src/search/cache.ts";
+import { DEFAULT_SOURCE_IDS, SOURCES, TAB_IDS, sourceAvailable, sourceById, sourcesOf } from "../src/search/sources.ts";
+import { mockFetch, type Call, type Responder } from "./helpers.ts";
+import { beforeEach } from "node:test";
 
-type Call = { url: string; body: Record<string, unknown> };
-const calls: Call[] = [];
+const NOW = new Date("2026-12-20T12:00:00Z");
+const GATEWAY = { url: "https://gw.test", key: "secret-key" };
+const QUERY = "rate limits in cloudflare workers";
 
-function jsonResponse(data: unknown) {
-  return new Response(JSON.stringify(data), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  });
+// The in-memory layer is shared by every cache, as one Worker isolate shares it.
+beforeEach(() => clearMemoryCache());
+
+type SxRow = Record<string, unknown>;
+const ON_TOPIC: SxRow = {
+	url: "https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/",
+	title: "Rate Limiting · Cloudflare Workers docs",
+	content: "The Rate Limiting API lets you define rate limits in your Worker",
+	engine: "duckduckgo",
+};
+const OFF_TOPIC: SxRow = { url: "https://example.test/recipes", title: "Recipes for dinner", content: "Slow cooked meals", engine: "duckduckgo" };
+
+/** What the VPS answers for each engine name; an engine left out is reported as not answering. */
+function backend(engines: Record<string, SxRow[]> = {}): Responder {
+	const table: Record<string, SxRow[]> = {
+		duckduckgo: [ON_TOPIC, OFF_TOPIC],
+		brave: [{ ...ON_TOPIC, engine: "brave" }],
+		"bing images": [{ url: "https://example.test/cat", title: "A cat", engine: "bing images", category: "images", template: "images.html", img_src: "https://img.test/cat.jpg" }],
+		...engines,
+	};
+	return (url) => {
+		if (url.hostname === "gw.test" && url.pathname === "/search") {
+			const engine = url.searchParams.get("engines") ?? "";
+			const rows = table[engine];
+			// An engine that is left out, or answers with nothing, is reported as not answering.
+			return Response.json({ results: rows ?? [], unresponsive_engines: rows?.length ? [] : [[engine, "Suspended: access denied"]] });
+		}
+		if (url.hostname === "gw.test" && url.pathname === "/relay") {
+			return new Response(
+				`<html><div class="sw-Card Algo"><section><a href="${String(ON_TOPIC.url)}" class="sw-Card__titleInner">` +
+					'<h3 class="sw-Card__titleMain"><span>Rate Limiting · Cloudflare Workers docs</span></h3>' +
+					'<span class="sw-Cite__textSiteName">Cloudflare Developer Docs</span></a>' +
+					'<p class="sw-Card__summary"> <span class="util-Text--sub">2026/11/12</span> <span class="util-Delimiter">-</span>The Rate Limiting API lets you define rate limits.</p>' +
+					"</section></div></html>",
+				{ headers: { "content-type": "text/html; charset=utf-8" } },
+			);
+		}
+		if (url.hostname === "en.wikipedia.org") {
+			return Response.json({
+				query: {
+					pages: [
+						{
+							pageid: 1,
+							index: 1,
+							title: "Albert Einstein",
+							fullurl: "https://en.wikipedia.org/wiki/Albert_Einstein",
+							extract: "Albert Einstein was a theoretical physicist who is widely held to be one of the greatest and most influential scientists of all time.",
+						},
+					],
+				},
+			});
+		}
+		if (url.hostname === "hn.algolia.com") return Response.json({ hits: [] });
+		if (url.hostname === "registry.npmjs.org") return Response.json({ objects: [] });
+		return new Response(`unexpected request: ${url.href}`, { status: 500 });
+	};
 }
 
-function stubFetch(results?: Record<string, unknown>[]) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
-      calls.push({ url, body });
-
-      if (url.endsWith('/v1/systemone')) {
-        const questions = body.questions as Record<string, { type: string }>;
-        const answers: Record<string, unknown> = {};
-        for (const [id, q] of Object.entries(questions)) {
-          if (id === 'window') {
-            answers[id] = { type: 'choice', choice: '7d', probabilities: { '7d': 0.8 }, confidence: 0.8 };
-          } else if (id === 'entity') {
-            answers[id] = { type: 'choice', choice: 'c0', probabilities: { c0: 0.9 }, confidence: 0.9 };
-          } else if (id === 'query') {
-            answers[id] = { type: 'choice', choice: 'c1', probabilities: { c0: 0.2, c1: 0.8 }, confidence: 0.8 };
-          } else if (id.startsWith('source_')) {
-            answers[id] = { type: 'noul', noul: id === 'source_reddit' ? 0.9 : 0.1 };
-          } else if (q.type === 'noul') {
-            // r0 is on topic, r1 is the hair bun.
-            answers[id] = { type: 'noul', noul: id === 'r0' ? 0.95 : 0.05 };
-          }
-        }
-        return jsonResponse({ model: 'jev-1.13.0', answers, usage: { input_tokens: 100, output_tokens: 1 } });
-      }
-
-      if (url.endsWith('/search') || url.endsWith('/news')) {
-        if (results) return jsonResponse({ results });
-        if (body.search_service === 'reddit') {
-          return jsonResponse({
-            results: [
-              { title: 'Old thread', link: 'https://www.reddit.com/r/bun/old', snippet: 'Oct 10, 2025 · stale' },
-              { title: 'Should I move away from Bun? - Reddit', link: 'https://reddit.com/r/bun/1/', snippet: '3 days ago ... runtime' },
-            ],
-          });
-        }
-        return jsonResponse({
-          results: [
-            { title: 'Should I move away from Bun? - Reddit', link: 'https://www.reddit.com/r/bun/1', snippet: '3 days ago ... runtime' },
-            { title: 'Hair up in a bun : r/hair - Reddit', link: 'https://www.reddit.com/r/hair/2', snippet: '1 day ago ... hair' },
-          ],
-        });
-      }
-      throw new Error(`unexpected fetch ${url}`);
-    })
-  );
+function deps(overrides: Partial<PipelineDeps> = {}): PipelineDeps {
+	return { judge: new HeuristicJudge(), searxng: GATEWAY, cache: memoryLaneCache(), now: () => NOW, ...overrides };
 }
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-  calls.length = 0;
+const to = (calls: Call[], path: string) => calls.filter((call) => call.url.pathname === path);
+
+test("a plain request searches the open web, one engine per request", async (t) => {
+	const calls = mockFetch(t, backend());
+	const out = await runSearch(deps(), { request: QUERY, language: "en" });
+
+	assert.deepEqual(out.sources, ["yahoo", "duckduckgo", "brave"]);
+	assert.deepEqual(
+		to(calls, "/search")
+			.map((call) => call.url.searchParams.get("engines"))
+			.sort(),
+		["brave", "duckduckgo"],
+	);
+	assert.ok(to(calls, "/search").every((call) => call.headers["x-vai-key"] === "secret-key"));
+	assert.equal(to(calls, "/relay").length, 1);
+	assert.equal(out.vertical, "all");
+	assert.equal(out.window, "any");
+	assert.equal(out.language, "en");
+
+	assert.equal(out.lanes.length, 3);
+	assert.ok(out.lanes.every((lane) => lane.error === undefined));
+	// The same page from three engines is one row, with all three named.
+	assert.equal(out.items.length, 2);
+	const onPage = out.items.find((item) => item.url === ON_TOPIC.url);
+	assert.ok(onPage);
+	assert.deepEqual([...onPage.engines].sort(), ["brave", "duckduckgo", "yahoo"]);
+	assert.equal(onPage.publishedDate, "2026-11-12");
+	assert.equal(onPage.icon, undefined);
+	const offPage = out.items.find((item) => item.url === OFF_TOPIC.url);
+	assert.ok(offPage);
+	assert.ok(onPage.relevance > offPage.relevance);
+	assert.ok(out.items.every((item) => item.ranked));
+	assert.equal(out.meta.failed.length, 0);
 });
 
-describe('runSearch', () => {
-  it('searches and scores each lane once even when a caller repeats sources', async () => {
-    stubFetch([{ title: 'Bun discussion', link: 'https://reddit.com/r/bun/1', snippet: 'Bun runtime' }]);
-    const out = await runSearch(
-      { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] }, now: () => new Date('2026-09-18T18:30:00Z') },
-      { request: 'Bun', sources: ['reddit', 'reddit', 'reddit'], window: 'any' }
-    );
+test("a source that is turned away is reported by name, and the others still answer", async (t) => {
+	mockFetch(t, backend({ duckduckgo: [] }));
+	const out = await runSearch(deps(), { request: QUERY, language: "en" });
+	const lane = out.lanes.find((entry) => entry.source === "duckduckgo");
+	assert.deepEqual(lane?.error, { reason: "blocked", message: "DuckDuckGo did not answer" });
+	assert.deepEqual(lane?.items, []);
+	assert.deepEqual(out.meta.failed, [{ source: "duckduckgo", engine: "duckduckgo" }]);
+	assert.ok(out.items.some((item) => item.source === "yahoo"));
+});
 
-    const searchCalls = calls.filter((c) => c.url.endsWith('/search'));
-    expect(searchCalls.map((c) => c.body.search_service).sort()).toEqual(['google', 'reddit']);
-    // One intent judgment, then one relevance judgment per lane.
-    expect(calls.filter((c) => c.url.endsWith('/v1/systemone'))).toHaveLength(3);
-    expect(out.sources).toEqual(['reddit']);
-    expect(out.lanes).toHaveLength(2);
-    expect(out.items).toHaveLength(1);
-    expect(out.tokens).toBe(300);
-  });
+test("a tab searches that tab's own sources", async (t) => {
+	const calls = mockFetch(t, backend());
+	const out = await runSearch(deps(), { request: "cat", vertical: "images", language: "en" });
+	assert.equal(out.vertical, "images");
+	assert.deepEqual(
+		out.sources.map((id) => sourceById(id).label).sort(),
+		sourcesOf("images")
+			.filter((source) => source.defaultOn)
+			.map((source) => source.label)
+			.sort(),
+	);
+	assert.ok(to(calls, "/search").length >= 1);
+	assert.ok(to(calls, "/relay").length === 0);
+	assert.ok(out.items.length >= 1);
+	assert.ok(out.items.every((item) => item.kind === "image"));
+});
 
-  it('carries API dates through filtering, scoring and Newest sorting', async () => {
-    stubFetch([
-      { title: 'Old', link: 'https://a.com/old', snippet: '1 hour ago ... misleading', published_date: '2025-01-01' },
-      { title: 'Day only', link: 'https://a.com/day', snippet: 'plain', published_date: '2026-09-17' },
-      { title: 'Recent', link: 'https://a.com/recent', snippet: '3 days ago ... misleading', published_date: '2026-09-18T17:30:00Z' },
-      { title: 'Unknown', link: 'https://a.com/unknown', snippet: 'plain', published_date: null },
-    ]);
-    const out = await runSearch(
-      { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] }, now: () => new Date('2026-09-18T18:30:00Z') },
-      { request: 'Bun', sources: ['google'], window: '24h' }
-    );
-    expect(out.lanes[0]!.stale).toBe(1);
-    expect(out.items).toHaveLength(3);
-    expect(out.items.find((i) => i.title === 'Day only')).toMatchObject({ publishedDate: '2026-09-17', ageHours: 42.5 });
-    const recent = out.items.find((i) => i.title === 'Recent')!;
-    expect(recent).toMatchObject({ publishedDate: '2026-09-18T17:30:00Z', ageHours: 1 });
-    expect(recent.freshness).toBeCloseTo(23 / 24);
-    expect([...out.items].sort((a, b) => compareItems(a, b, 'newest')).map((i) => i.title))
-      .toEqual(['Recent', 'Day only', 'Unknown']);
-  });
+test("an explicit choice of sources wins over the judge", async (t) => {
+	const calls = mockFetch(t, backend());
+	const out = await runSearch(deps(), { request: QUERY, sources: ["wikipedia", "yahoo"], language: "en" });
+	assert.deepEqual(out.sources, ["wikipedia", "yahoo"]);
+	assert.equal(to(calls, "/search").length, 0);
+	assert.deepEqual(out.items.map((item) => item.source).sort(), ["wikipedia", "yahoo"]);
+});
 
-  it('recomputes age from the cached absolute publication time', async () => {
-    stubFetch([{ title: 'Recent', link: 'https://a.com', snippet: '1 hour ago ... text', published_date: '2026-09-18T17:00:00Z' }]);
-    let now = new Date('2026-09-18T18:00:00Z');
-    const deps = { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] }, cache: memoryCache(), now: () => now };
-    const input = { request: 'Bun', sources: ['google' as const], window: 'any' as const };
-    expect((await runSearch(deps, input)).items[0]!.ageHours).toBe(1);
-    now = new Date('2026-09-18T18:30:00Z');
-    expect((await runSearch(deps, input)).items[0]!.ageHours).toBe(1.5);
-    expect(calls.filter((c) => c.url.endsWith('/search'))).toHaveLength(1);
-  });
+test("the lead Wikipedia article also becomes the knowledge panel", async (t) => {
+	mockFetch(t, backend());
+	const out = await runSearch(deps(), { request: "einstein", sources: ["wikipedia"], language: "en" });
+	assert.equal(out.items[0]?.title, "Albert Einstein");
+	assert.deepEqual(out.meta.infobox, [
+		{
+			id: "https://en.wikipedia.org/wiki/Albert_Einstein",
+			title: "Albert Einstein",
+			content: "Albert Einstein was a theoretical physicist who is widely held to be one of the greatest and most influential scientists of all time.",
+			thumbnail: null,
+			url: "https://en.wikipedia.org/wiki/Albert_Einstein",
+		},
+	]);
+});
 
-  it('infers window and sources, picks the stripped query, and scores results', async () => {
-    stubFetch();
-    const out = await runSearch(
-      { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] }, now: () => new Date('2026-09-17T00:00:00Z') },
-      { request: 'what are people saying about Bun 1.3 this week' }
-    );
+test("without the backend only the engines the Worker reaches itself are searched", async (t) => {
+	mockFetch(t, backend());
+	const out = await runSearch(deps({ searxng: undefined }), { request: "einstein", sources: ["wikipedia", "yahoo", "duckduckgo"], language: "en" });
+	assert.deepEqual(out.meta.unavailable, ["yahoo", "duckduckgo"]);
+	assert.deepEqual(out.sources, ["wikipedia"]);
+	assert.equal(out.items.length, 1);
+	assert.equal(out.items[0]?.kind, "reference");
+});
 
-    expect(out.window).toBe('7d');
-    expect(out.sources).toEqual(['reddit']);
-    expect(out.query).toBe('Bun 1.3');
+test("a time window drops rows that are provably older, and tells the engine about it", async (t) => {
+	const calls = mockFetch(
+		t,
+		backend({
+			duckduckgo: [
+				{ ...ON_TOPIC, publishedDate: "2026-01-01T00:00:00Z" },
+				{ ...OFF_TOPIC, publishedDate: "2026-12-19T10:00:00Z" },
+				{ url: "https://example.test/undated", title: "No date", content: "undated", engine: "duckduckgo" },
+			],
+		}),
+	);
+	const out = await runSearch(deps(), { request: QUERY, window: "week", sources: ["duckduckgo"], language: "en" });
+	assert.equal(to(calls, "/search")[0]?.url.searchParams.get("time_range"), "week");
+	assert.equal(out.lanes[0]?.stale, 1);
+	assert.deepEqual(
+		out.items.map((item) => item.url).sort(),
+		["https://example.test/recipes", "https://example.test/undated"],
+	);
+});
 
-    const searchCalls = calls.filter((c) => c.url.endsWith('/search') && c.body.query === 'Bun 1.3' && c.body.time_range === 'week');
-    expect(searchCalls.map((c) => c.body.search_service).sort()).toEqual(['google', 'reddit']);
-    expect(searchCalls.find((c) => c.body.search_service === 'reddit')!.body).toMatchObject({ include_sites: [], exclude_sites: [] });
-    expect(searchCalls[0]!.body).toMatchObject({
-      query: 'Bun 1.3',
-      time_range: 'week',
-      include_sites: ['reddit.com'],
-    });
+test("the stream tells the intent first, rows as each source answers, and done last", async (t) => {
+	mockFetch(t, backend());
+	const events: SearchEvent[] = [];
+	for await (const event of askStream(deps(), { request: QUERY, language: "en" })) events.push(event);
+	const types = events.map((event) => event.type);
+	assert.equal(types[0], "intent");
+	assert.equal(types.at(-1), "done");
+	assert.ok(types.includes("found"));
+	// Every source ends with a lane, and its rows are announced before that lane arrives.
+	for (const source of DEFAULT_SOURCE_IDS) {
+		const laneAt = events.findIndex((event) => event.type === "lane" && event.source === source);
+		assert.ok(laneAt !== -1, source);
+		const foundAt = events.findIndex((event) => event.type === "found" && event.source === source);
+		if (foundAt !== -1) assert.ok(foundAt < laneAt, source);
+	}
+});
 
-    // Lanes folded by URL: the shared URL is one row with both engines; the
-    // stale reddit row (Oct 2025) is outside the window and dropped.
-    expect(out.items).toHaveLength(2);
-    expect(out.items[0]).toMatchObject({ relevance: 0.95, ageHours: 72, snippet: 'runtime' });
-    expect(out.items[0]!.engines.sort()).toEqual(['google', 'reddit']);
-    expect(out.items[1]).toMatchObject({ relevance: 0.05, ageHours: 24, engines: ['google'] });
-    expect(out.lanes.find((l) => l.engine === 'reddit')).toMatchObject({ stale: 1 });
-    expect(out.tokens).toBe(300);
-  });
+test("a repeated search is answered from the cache, without asking anyone", async (t) => {
+	const calls = mockFetch(t, backend());
+	const cache = memoryLaneCache();
+	const input: SearchInput = { request: QUERY, language: "en" };
+	const first = await runSearch(deps({ cache }), input);
+	const asked = calls.length;
+	const second = await runSearch(deps({ cache }), input);
+	assert.equal(calls.length, asked);
+	assert.deepEqual(second.items.map((item) => item.url), first.items.map((item) => item.url));
+});
 
-  it('respects explicit window and sources', async () => {
-    stubFetch();
-    const out = await runSearch(
-      { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] } },
-      { request: 'Bun 1.3', window: '24h', sources: ['google', 'duckduckgo', 'github'] }
-    );
-    expect(out.window).toBe('24h');
-    expect(out.sources).toEqual(['google', 'duckduckgo', 'github']);
-    // 4 lanes + 1 speculative google call (dropped: the window is 24h).
-    const searches = calls.filter((c) => c.url.endsWith('/search'));
-    expect(searches).toHaveLength(5);
-    const web = searches.filter((c) => ['google', 'duckduckgo'].includes(String(c.body.search_service)) && (c.body.include_sites as string[]).length === 0 && 'time_range' in c.body);
-    const gh = searches.filter((c) => (c.body.include_sites as string[])[0] === 'github.com' || c.body.search_service === 'github');
-    expect(web.map((c) => c.body.search_service).sort()).toEqual(['duckduckgo', 'google']);
-    expect(web[0]!.body).toMatchObject({ time_range: 'day', exclude_sites: [] });
-    expect(gh.map((c) => c.body.search_service).sort()).toEqual(['github', 'google']);
-  });
-
-  it('searches Hacker News through Google site and the native news endpoint only', async () => {
-    stubFetch([{ title: 'SQLite discussion', link: 'https://news.ycombinator.com/item?id=1', snippet: 'SQLite' }]);
-    const out = await runSearch(
-      { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] } },
-      { request: 'SQLite', sources: ['hackernews'], window: '30d' }
-    );
-    const searches = calls.filter((c) => c.url.endsWith('/search') || c.url.endsWith('/news'));
-    expect(searches).toHaveLength(2);
-    expect(searches.find((c) => c.url.endsWith('/news'))!.body).toMatchObject({
-      search_service: 'hackernews', time_range: 'month', include_sites: [], exclude_sites: [],
-    });
-    expect(searches.find((c) => c.url.endsWith('/search'))!.body).toMatchObject({
-      search_service: 'google', include_sites: ['news.ycombinator.com'],
-    });
-    expect(out.sources).toEqual(['hackernews']);
-    expect(out.items[0]!.engines.sort()).toEqual(['google', 'hackernews']);
-  });
-
-  it('uses the vertical engine for vertical sources', async () => {
-    stubFetch();
-    await runSearch(
-      { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] } },
-      { request: 'LLM agents', sources: ['arxiv'] }
-    );
-    const searches = calls.filter((c) => c.url.endsWith('/search') && c.body.search_service === 'arxiv');
-    expect(searches[0]!.body).toMatchObject({ search_service: 'arxiv', include_sites: [], exclude_sites: [] });
-  });
-
-  it('sends no time filter for Any time, and never to engines that reject it', async () => {
-    stubFetch();
-    const out = await runSearch(
-      { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] } },
-      { request: 'Oppenheimer', window: 'any', sources: ['google', 'imdb'] }
-    );
-    const searches = calls.filter((c) => c.url.endsWith('/search'));
-    expect(searches.every((c) => !('time_range' in c.body))).toBe(true);
-    // Any time + words unchanged: the speculative google call is the google lane.
-    expect(searches.filter((c) => c.body.search_service === 'google')).toHaveLength(1);
-    // Any time: the stale row is kept and freshness is flat.
-    expect(out.items.every((i) => i.freshness === 0.5)).toBe(true);
-
-    calls.length = 0;
-    await runSearch(
-      { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] } },
-      { request: 'Oppenheimer', window: '7d', sources: ['google', 'imdb'] }
-    );
-    const again = calls.filter((c) => c.url.endsWith('/search'));
-    expect(again.filter((c) => c.body.search_service === 'imdb').every((c) => !('time_range' in c.body))).toBe(true);
-    // The google lane carries the window; the speculative call (no window) is dropped.
-    expect(again.filter((c) => c.body.search_service === 'google' && 'time_range' in c.body).map((c) => c.body.time_range)).toEqual(['week']);
-  });
-
-  it('keeps going when one source fails', async () => {
-    stubFetch();
-    const original = globalThis.fetch as ReturnType<typeof vi.fn>;
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body ?? '{}')) as { include_sites?: string[]; search_service?: string };
-      if (String(input).endsWith('/search') && (body.include_sites?.[0] === 'github.com' || body.search_service === 'github')) {
-        return new Response('upstream broke', { status: 502 });
-      }
-      return original(input, init);
-    }));
-    const out = await runSearch(
-      { search1api: { apiKey: 's1' }, judge: { providers: [{ provider: 'typesafe' as const, apiKey: 'ts' }] } },
-      { request: 'Bun 1.3', sources: ['reddit', 'github'] }
-    );
-    expect(out.errors.map((e) => e.engine).sort()).toEqual(['github', 'google']);
-    expect(out.errors.every((e) => e.source === 'github' && e.message === 'upstream broke')).toBe(true);
-    expect(out.totalMs).toBeGreaterThanOrEqual(0);
-    expect(out.items.map((i) => i.source)).toEqual(['reddit', 'reddit']);
-  });
+test("the source table is whole: unique ids, a transport each, a default for every tab", () => {
+	assert.equal(new Set(SOURCES.map((source) => source.id)).size, SOURCES.length);
+	for (const source of SOURCES) assert.ok(Boolean(source.sxng?.length) || Boolean(source.direct), source.id);
+	for (const tab of TAB_IDS) assert.ok(sourcesOf(tab).some((source) => source.defaultOn), tab);
+	assert.equal(sourceAvailable(sourceById("yahoo"), false), false);
+	assert.equal(sourceAvailable(sourceById("yahoo"), true), true);
+	assert.equal(sourceAvailable(sourceById("wikipedia"), false), true);
+	assert.equal(sourceAvailable(sourceById("duckduckgo"), false), false);
+	assert.deepEqual(DEFAULT_SOURCE_IDS, ["yahoo", "duckduckgo", "brave"]);
 });

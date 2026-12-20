@@ -1,8 +1,8 @@
-# Copy to .dev.vars for local development.
-SEARCH1API_API_KEY=
-# Enabled Jev providers in order of preference: typesafe, vercel, cloudflare. Unlisted providers
-# stay off; extra listed ones are fallbacks on 402, 429 and 5xx. Empty means typesafe.
-JEV_PROVIDERS=typesafe
-TYPESAFE_API_KEY=
-AI_GATEWAY_API_KEY=
-# The cloudflare provider uses the Workers AI binding: no key, just `wrangler login`.
+# Worker secrets, local only (this file is gitignored). Copy to `.dev.vars` and fill in.
+# `cf dev` reads `.dev.vars`; `cf deploy --secrets-file .dev.vars` uploads the values.
+
+# Shared key between the Worker and the VPS gateway (also stored as SEARXNG_KEY in the VPS env file).
+SEARXNG_KEY=
+
+# Optional: a decision model that interprets requests and scores results (see "添加 Jev 模型" in README.md).
+# TYPESAFE_API_KEY=

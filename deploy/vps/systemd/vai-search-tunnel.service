@@ -1,0 +1,19 @@
+[Unit]
+Description=vAI Search - Cloudflare Tunnel connector for s-api.xmzf.space
+After=network-online.target vai-search-gateway.service
+Wants=network-online.target vai-search-gateway.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/vai-search
+# TUNNEL_TOKEN comes from the environment file, never from the command line.
+EnvironmentFile=%h/vai-search/env
+ExecStart=%h/vai-search/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 run
+Restart=always
+RestartSec=5
+
+Nice=5
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target

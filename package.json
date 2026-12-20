@@ -1,60 +1,30 @@
 {
-  "name": "jev-search",
-  "version": "0.1.0",
+  "name": "vai-search",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Jev Search by Search1API: search the web across engines, with sources chosen and results ranked by TypeSafe's Jev.",
+  "description": "vAI Search: a free multi-engine web search with a Google-style Material 3 interface, on Cloudflare Workers.",
   "scripts": {
-    "dev": "vite dev --port 3030",
-    "generate-routes": "tsr generate",
-    "build": "vite build && tsc --noEmit",
-    "preview": "vite preview --port 3030",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "cf-typegen": "wrangler types --env-interface CloudflareEnv --env-file .dev.vars.example",
-    "deploy:dry-run": "pnpm run build && wrangler deploy --dry-run",
-    "deploy": "pnpm run build && wrangler deploy"
+    "dev": "cf dev",
+    "build": "node scripts/headers.mjs && cf build",
+    "deploy": "pnpm build && cf deploy --prebuilt --secrets-file .dev.vars",
+    "typecheck": "cf workers types && tsc -p tsconfig.worker.json && tsc -p tsconfig.web.json && tsc -p tsconfig.node.json",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "tokens": "node scripts/tokens.mjs --print",
+    "icons": "node scripts/icons.mjs"
   },
   "dependencies": {
-    "@tanstack/react-router": "1.170.18",
-    "@tanstack/react-start": "1.168.28",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
-    "cn": "^0.3.0",
-    "liquid-glass-react": "1.1.1",
-    "lucide-react": "^1.17.0",
-    "radix-ui": "^1.6.7",
-    "react": "19.2.7",
-    "react-dom": "19.2.7",
-    "simple-icons": "^16.31.0",
-    "tailwind-merge": "^3.3.1"
+    "preact": "^11.3.0"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.45.0",
-    "@tailwindcss/vite": "^4.1.13",
-    "@tanstack/router-cli": "1.167.19",
-    "@types/node": "22.14.0",
-    "@types/react": "19.2.17",
-    "@types/react-dom": "19.2.3",
-    "@vitejs/plugin-react": "6.0.3",
-    "tailwindcss": "^4.1.13",
-    "tw-animate-css": "^1.3.8",
-    "typescript": "5.8.3",
-    "vite": "8.1.5",
-    "vitest": "^3.2.4",
-    "wrangler": "4.111.0"
+    "@cloudflare/vite-plugin": "2.2.0",
+    "@material-symbols/svg-400": "^0.51.0",
+    "@types/node": "^25.3.0",
+    "cf": "1.2.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   },
   "engines": {
-    "node": ">=20.19.0"
-  },
-  "packageManager": "pnpm@10.8.0",
-  "license": "MIT",
-  "homepage": "https://jev.s1.dev",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/superagents-lab/jev-search.git"
-  },
-  "bugs": {
-    "url": "https://github.com/superagents-lab/jev-search/issues"
+    "node": ">=22.12.0"
   }
 }

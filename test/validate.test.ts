@@ -1,28 +1,47 @@
-import { describe, expect, it } from 'vitest';
-import { SOURCE_IDS } from '@/lib/sources';
-import { validateAskRequest } from '@/lib/validate';
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ValidationError, validateSearchRequest } from "../src/api/validate.ts";
 
-describe('search source validation', () => {
-  it('deduplicates valid sources while preserving their first occurrence', () => {
-    expect(validateAskRequest({ q: ' Bun ', w: '7d', s: ['reddit', 'github', 'reddit', 'invalid', null, 'github'] }))
-      .toEqual({ q: 'Bun', w: '7d', s: ['reddit', 'github'] });
-  });
+test("a minimal request passes with the query trimmed", () => {
+	assert.deepEqual(validateSearchRequest({ q: "  tokio  " }), { q: "tokio" });
+});
 
-  it('allows selecting every supported source once', () => {
-    expect(validateAskRequest({ q: 'Bun', s: [...SOURCE_IDS] }).s).toEqual(SOURCE_IDS);
-  });
+test("every optional field is checked and kept", () => {
+	assert.deepEqual(validateSearchRequest({ q: "tokio", v: "web", w: "week", s: ["yahoo", "brave", "yahoo", "bogus", 7], page: 2, safe: 1, lang: "zh-CN", m: "jev" }), {
+		q: "tokio",
+		m: "jev",
+		vertical: "web",
+		w: "week",
+		s: ["yahoo", "brave"],
+		page: 2,
+		safe: 1,
+		lang: "zh-CN",
+	});
+});
 
-  it('deduplicates a repeated source at the list length limit', () => {
-    expect(validateAskRequest({ q: 'Bun', s: Array(SOURCE_IDS.length).fill('reddit') }).s)
-      .toEqual(['reddit']);
-  });
+test("the query must be a non-empty string of bounded length", () => {
+	for (const q of [undefined, 42, "", "   ", "x".repeat(301)]) {
+		assert.throws(() => validateSearchRequest({ q }), ValidationError, String(q));
+	}
+	assert.throws(() => validateSearchRequest(null), ValidationError);
+	assert.throws(() => validateSearchRequest("tokio"), ValidationError);
+});
 
-  it.each(['reddit', 'invalid'])('rejects an oversized list even when it repeats %s', (source) => {
-    expect(() => validateAskRequest({ q: 'Bun', s: Array(SOURCE_IDS.length + 1).fill(source) }))
-      .toThrow(`s must contain at most ${SOURCE_IDS.length} entries`);
-  });
+test("unknown tabs, windows, pages and safety levels are rejected", () => {
+	assert.throws(() => validateSearchRequest({ q: "a", v: "shopping" }), /v must be/);
+	assert.throws(() => validateSearchRequest({ q: "a", w: "hour" }), /w must be/);
+	assert.throws(() => validateSearchRequest({ q: "a", page: 0 }), /page must be/);
+	assert.throws(() => validateSearchRequest({ q: "a", page: 1.5 }), /page must be/);
+	assert.throws(() => validateSearchRequest({ q: "a", page: 6 }), /page must be/);
+	assert.throws(() => validateSearchRequest({ q: "a", safe: 3 }), /safe must be/);
+	assert.throws(() => validateSearchRequest({ q: "a", s: "yahoo" }), /s must be/);
+	assert.throws(() => validateSearchRequest({ q: "a", s: Array(30).fill("yahoo") }), /s must contain/);
+});
 
-  it('still allows inferred sources when no valid source was selected', () => {
-    expect(validateAskRequest({ q: 'Bun', s: ['invalid', null] })).toEqual({ q: 'Bun' });
-  });
+test("fields with the wrong shape are dropped rather than trusted", () => {
+	// An unknown tab is an error, but a language that is not shaped like a tag is simply ignored.
+	assert.deepEqual(validateSearchRequest({ q: "a", lang: "en<script>" }), { q: "a" });
+	assert.deepEqual(validateSearchRequest({ q: "a", s: [] }), { q: "a" });
+	assert.deepEqual(validateSearchRequest({ q: "a", s: ["nope"] }), { q: "a" });
+	assert.throws(() => validateSearchRequest({ q: "a", m: "" }), /m must be/);
 });

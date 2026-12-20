@@ -1,0 +1,22 @@
+[Unit]
+Description=vAI Search - SearXNG metasearch backend (127.0.0.1:8888)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/vai-search
+EnvironmentFile=%h/vai-search/env
+Environment=SEARXNG_SETTINGS_PATH=%h/vai-search/settings.yml
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/vai-search/venv/bin/searxng-run
+Restart=on-failure
+RestartSec=5
+
+# The machine is shared with other workloads: yield to them and stay bounded.
+Nice=10
+MemoryHigh=300M
+MemoryMax=450M
+
+[Install]
+WantedBy=default.target

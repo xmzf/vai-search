@@ -1,8 +1,3 @@
-# Result pages send noindex in HTML. Do not Disallow /search, or crawlers
-# cannot see that directive on URLs they already discovered.
-
 User-agent: *
 Allow: /
 Disallow: /api/
-
-Sitemap: https://jev.s1.dev/sitemap.xml

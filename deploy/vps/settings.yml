@@ -1,0 +1,222 @@
+# SearXNG configuration for the vAI Search backend.
+#
+# Docs: https://docs.searxng.org/admin/settings/settings.html
+# Listens on 127.0.0.1:8888 behind gateway.mjs and is reached only through the
+# Cloudflare Tunnel. The session secret comes from the environment
+# (SEARXNG_SECRET).
+
+use_default_settings:
+  engines:
+    # Everything not listed here is removed, including the domestic Chinese
+    # engines (baidu, sogou, quark, 360search, ...) that ship in the defaults.
+    keep_only:
+      # web
+      - google
+      - bing
+      - duckduckgo
+      - brave
+      - mwmbl
+      - boardreader
+      - mojeek
+      - startpage
+      - qwant
+      - wikipedia
+      - wikidata
+      # images
+      - google images
+      - bing images
+      - duckduckgo images
+      - openverse
+      - wikicommons.images
+      # videos
+      - google videos
+      - bing videos
+      - duckduckgo videos
+      - youtube
+      - dailymotion
+      # news
+      - google news
+      - bing news
+      - duckduckgo news
+      # code and technical Q&A
+      - github
+      - stackoverflow
+      - mdn
+      - npm
+      - crates.io
+      - docker hub
+      - hackernews
+      - pkg.go.dev
+      # academic
+      - arxiv
+      - crossref
+      - semantic scholar
+      - pubmed
+      - openalex
+      - europepmc
+
+general:
+  instance_name: "vAI Search"
+  debug: false
+  enable_metrics: false
+  donation_url: false
+  # Wikimedia engines refuse to start without a contact address.
+  contact_url: "https://s.xmzf.space/about"
+  privacypolicy_url: "https://s.xmzf.space/about"
+
+server:
+  port: 8888
+  bind_address: "127.0.0.1"
+  base_url: false
+  # Not a public instance: the gateway is the only client.
+  limiter: false
+  public_instance: false
+  secret_key: "set-by-SEARXNG_SECRET"
+  image_proxy: false
+  method: "GET"
+
+search:
+  safe_search: 0
+  # Suggestions come from the Worker, which calls /autocompleter.
+  autocomplete: "duckduckgo"
+  autocomplete_min: 2
+  # The Worker always sends an explicit language.
+  default_lang: "en"
+  formats:
+    - html
+    - json
+  # An engine that fails is paused briefly; short bans keep recovery quick.
+  ban_time_on_fail: 5
+  max_ban_time_on_fail: 60
+  # ...including when it turns a request away: the default of a day would hide
+  # an engine that only needed a few minutes (DuckDuckGo's checks come and go).
+  suspended_times:
+    SearxEngineAccessDenied: 300
+    SearxEngineCaptcha: 300
+    SearxEngineTooManyRequests: 600
+
+outgoing:
+  request_timeout: 4.0
+  max_request_timeout: 8.0
+  pool_connections: 50
+  enable_http2: true
+
+# Enabled engines were tested one by one from the VPS on 2026-12-20. The
+# Worker selects engines by name, so this list is what the site can offer.
+# Engines marked "blocked" answered 403/429, a CAPTCHA or an empty page from
+# this machine; they stay declared so they can be re-enabled after a retest.
+engines:
+  # --- web ---
+  - name: duckduckgo
+    disabled: false
+    timeout: 5.0
+  - name: brave
+    disabled: false
+    timeout: 5.0
+  - name: mwmbl
+    disabled: false
+    timeout: 5.0
+  - name: boardreader
+    disabled: false
+    timeout: 5.0
+  - name: wikipedia
+    disabled: true # returns nothing through SearXNG from here; the Worker queries the Wikipedia API itself
+  - name: wikidata
+    disabled: true # same as wikipedia
+  - name: google
+    disabled: true # blocked: 403 for SearXNG, JS wall otherwise
+  - name: bing
+    disabled: true # blocked: empty result page
+  - name: mojeek
+    disabled: true # blocked: 429
+  - name: startpage
+    disabled: true # blocked: 429
+  - name: qwant
+    disabled: true # blocked: 403
+
+  # --- images ---
+  - name: bing images
+    disabled: false
+    timeout: 5.0
+  - name: openverse
+    disabled: false
+    timeout: 5.0
+  - name: wikicommons.images
+    disabled: false
+    timeout: 5.0
+  - name: google images
+    disabled: true # blocked
+  - name: duckduckgo images
+    disabled: true # parser error in SearXNG 2026.12.19
+
+  # --- videos ---
+  - name: bing videos
+    disabled: false
+    timeout: 5.0
+  - name: duckduckgo videos
+    disabled: false
+    timeout: 5.0
+  - name: youtube
+    disabled: false
+    timeout: 5.0
+  - name: dailymotion
+    disabled: false
+    timeout: 5.0
+  - name: google videos
+    disabled: true # blocked
+
+  # --- news ---
+  - name: bing news
+    disabled: false
+    timeout: 5.0
+  - name: duckduckgo news
+    disabled: false
+    timeout: 5.0
+  - name: google news
+    disabled: true # blocked
+
+  # --- code and technical Q&A ---
+  - name: github
+    disabled: false
+    timeout: 5.0
+  - name: stackoverflow
+    disabled: false
+    timeout: 4.0
+  - name: mdn
+    disabled: false
+    timeout: 4.0
+  - name: npm
+    disabled: false
+    timeout: 4.0
+  - name: crates.io
+    disabled: false
+    timeout: 4.0
+  - name: docker hub
+    disabled: false
+    timeout: 4.0
+  - name: hackernews
+    disabled: false
+    timeout: 4.0
+  - name: pkg.go.dev
+    disabled: false
+    timeout: 4.0
+
+  # --- academic ---
+  - name: arxiv
+    disabled: false
+    timeout: 6.0
+  - name: crossref
+    disabled: false
+    timeout: 6.0
+  - name: semantic scholar
+    disabled: false
+    timeout: 6.0
+  - name: pubmed
+    disabled: false
+    timeout: 6.0
+  - name: openalex
+    disabled: false
+    timeout: 6.0
+  - name: europepmc
+    disabled: false
+    timeout: 6.0
