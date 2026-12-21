@@ -1,0 +1,14 @@
+# vAI Search
+
+> vAI Search 是 XMZF Studio 提供的免费多引擎搜索工具，可从一个入口查找网页、资讯、图片、视频、论文和代码。vAI Search combines results from multiple search engines without requiring an account.
+
+vAI Search 会从适合查询的来源并行获取结果、去重并排序。常见来源包括 Yahoo! JAPAN、DuckDuckGo、Brave、Bing、Wikipedia、arXiv 和 GitHub。搜索来源偶尔会限流，页面会提示受影响的来源。
+
+## 官方页面 / Official pages
+
+- [vAI Search 首页](https://s.xmzf.space/): 搜索入口，提供中英文界面。
+- [关于 vAI Search](https://s.xmzf.space/about): 工作原理、各类别的来源、隐私做法及已知限制。
+
+## 源码与文档 / Source and documentation
+
+- [vAI Search on GitHub](https://github.com/xmzf/vai-search#readme): 源码、搜索来源表、搜索流程和部署文档。

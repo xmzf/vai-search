@@ -24,6 +24,8 @@ export default defineConfig({
 		// the assets through the ASSETS binding below.
 		assets: {
 			notFoundHandling: "single-page-application",
+			// Only public landing pages need server-generated metadata.
+			runWorkerFirst: ["/", "/about", "/about/"],
 		},
 		// Workers' log retains what the code prints, but neither the queries in
 		// request URLs nor one invocation per request: searches stay private.
