@@ -24,8 +24,10 @@ export default defineConfig({
 		// the assets through the ASSETS binding below.
 		assets: {
 			notFoundHandling: "single-page-application",
-			// Only public landing pages need server-generated metadata.
-			runWorkerFirst: ["/", "/about", "/about/"],
+			// Public pages need Worker-generated metadata; /api/* and /healthz must
+			// reach the Worker too (everything else is served as a static asset or
+			// the SPA shell).
+			runWorkerFirst: ["/", "/about", "/about/", "/api/*", "/healthz"],
 		},
 		// Workers' log retains what the code prints, but neither the queries in
 		// request URLs nor one invocation per request: searches stay private.
@@ -61,6 +63,9 @@ export default defineConfig({
 			// KV holds AI answers so the same question is written once and then
 			// served to everyone, from every colo.
 			AI_CACHE: bindings.kv({ id: "045a6ad1a70a4b68a7e631cb2260af4d" }),
+			// D1 holds atomic daily AI counters (10 conversations per IP per day,
+			// per-minute burst guard, global daily generation cap).
+			AI_LIMITS: bindings.d1({ id: "eae8a597-f807-4927-8c20-0e561632363c" }),
 			// A whole number, unique in the account: Cloudflare rejects anything else.
 			SEARCH_RATE_LIMIT: bindings.rateLimit({
 				namespace: "2026122001",

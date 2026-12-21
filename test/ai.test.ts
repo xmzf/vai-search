@@ -4,7 +4,8 @@ import { buildAnswer, normaliseCitations, normaliseDraft, parseJsonObject, pickS
 import { buildMessages, languageName } from "../src/ai/prompt.ts";
 import { streamSummary, textOf, summaryConfig } from "../src/ai/generate.ts";
 import { partialAnswer } from "../src/ai/partial.ts";
-import { AI_DAILY_PER_IP, aiService } from "../src/ai/service.ts";
+import { AI_DAILY_PER_IP, AI_PER_MINUTE_PER_IP, kvLimitStore, takeConversationTurn } from "../src/ai/limits.ts";
+import { aiService } from "../src/ai/service.ts";
 import { clearMemoryCache, memoryLaneCache } from "../src/search/cache.ts";
 import { row } from "./helpers.ts";
 
@@ -33,7 +34,7 @@ test("a JSON draft is cleaned and mapped back to real result rows", () => {
   const answer = buildAnswer(draft, "full", sources, "demo-model", 123);
   assert.ok(answer);
   assert.equal(answer.version, AI_ANSWER_VERSION);
-  assert.equal(answer.prompt, "v7");
+  assert.equal(answer.prompt, "v8");
   assert.deepEqual(answer.sources.map((s) => s.url), sources.map((s) => s.url));
   assert.equal(answer.sources[0]!.host, "one.example");
 });
@@ -51,7 +52,30 @@ test("prompt lists sources by number and forbids inventing URLs", () => {
   assert.equal(messages.length, 2);
   assert.match(messages[0]!.content, /single JSON object/);
   assert.match(messages[0]!.content, /Never invent facts/);
+  assert.match(messages[0]!.content, /Markdown is welcome/);
+  assert.match(messages[0]!.content, /fenced code blocks/);
   assert.match(messages[1]!.content, /\[1\] One/);
+});
+
+test("Markdown and code blocks survive normalisation; citations inside code are ignored", () => {
+  const { text, cites } = normaliseCitations("**Bold** [1]\n```js\nconst x = {a: 2}; // [2]\n```\n`[3]` and [4]", 4);
+  assert.deepEqual(cites, [1, 4]);
+  assert.match(text, /\*\*Bold\*\* \[1\]/);
+  assert.match(text, /```js\nconst x = \{a: 2\}; \/\/ \[2\]\n```/);
+  assert.match(text, /`\[3\]` and \[4\]/);
+
+  const draftObject = {
+    heading: "**Title**",
+    summary: "Use **bold** and:\n```js\nconst x = {a: 1};\n```\nSee [1].",
+    sections: [{ heading: "Steps", bullets: [{ text: "Run `npm i`:\n```sh\nnpm i foo\n``` [1]", cites: [1] }] }],
+  };
+  const raw = `Here you go:\n\`\`\`json\n${JSON.stringify(draftObject)}\n\`\`\``;
+  const draft = normaliseDraft(parseJsonObject(raw), 3, "full");
+  assert.ok(draft);
+  assert.equal(draft.heading, "Title");
+  assert.match(draft.summary, /\*\*bold\*\*/);
+  assert.match(draft.summary, /```js\nconst x = \{a: 1\};\n```/);
+  assert.match(draft.sections[0]!.bullets[0]!.text, /```sh\nnpm i foo\n```/);
 });
 
 test("the prompt makes the answer language follow the user's interface language", () => {
@@ -242,4 +266,21 @@ test("uncached conversations are capped per client each day", async (t) => {
   // A different client still gets through the same day.
   const other = await service.full({ ...request, query: "another client", clientId: "other-ip" });
   assert.ok(other.answer);
+});
+
+test("each IP gets 10 AI conversations a day and at most 8 a minute", async () => {
+  clearMemoryCache();
+  const store = kvLimitStore(memoryLaneCache());
+  const base = new Date("2026-12-21T12:00:00Z");
+  for (let i = 0; i < AI_PER_MINUTE_PER_IP; i += 1) {
+    assert.equal(await takeConversationTurn(store, "ip", base), true, `turn ${i}`);
+  }
+  // One more in the same minute is refused by the burst guard.
+  assert.equal(await takeConversationTurn(store, "ip", base), false);
+  // Across later minutes two more fit into the daily ten, the next is refused.
+  assert.equal(await takeConversationTurn(store, "ip", new Date(base.getTime() + 60_000)), true);
+  assert.equal(await takeConversationTurn(store, "ip", new Date(base.getTime() + 120_000)), true);
+  assert.equal(await takeConversationTurn(store, "ip", new Date(base.getTime() + 180_000)), false);
+  // Another address has its own budget.
+  assert.equal(await takeConversationTurn(store, "other-ip", base), true);
 });

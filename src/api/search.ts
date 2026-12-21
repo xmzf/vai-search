@@ -1,6 +1,7 @@
 /** POST /api/search: newline-delimited JSON, one SearchEvent per line. */
 import { env } from "cloudflare:workers";
 import { summaryConfig } from "../ai/generate.ts";
+import { createLimitStore, takeConversationTurn } from "../ai/limits.ts";
 import { createAiService } from "../ai/service.ts";
 import { configuredModels, guarded, selectModel } from "../judge/judge.ts";
 import { judgeConfig } from "../judge/config.ts";
@@ -39,7 +40,12 @@ export async function handleSearch(request: Request): Promise<Response> {
 			{ "retry-after": String(RETRY_AFTER_SECONDS) },
 		);
 	}
-	// The AI tab is stricter: every uncached turn may reach the language model.
+	// The AI tab is stricter: every turn counts against the per-minute burst
+	// guard and the daily 10 conversations per IP (atomic in D1).
+	const cache = laneCache(caches.default);
+	const aiCache = env.AI_CACHE ? kvLaneCache(env.AI_CACHE) : cache;
+	const limits = createLimitStore(env, aiCache);
+	const clientId = hashKey(address);
 	if (aiMode) {
 		const { success: aiAllowed } = await env.AI_RATE_LIMIT.limit({ key: address });
 		if (!aiAllowed) {
@@ -48,6 +54,13 @@ export async function handleSearch(request: Request): Promise<Response> {
 				{ error: "rate_limited", message: "Too many AI requests from this address. Try again in a minute." },
 				{ "retry-after": String(RETRY_AFTER_SECONDS) },
 			);
+		}
+		if (!(await takeConversationTurn(limits, clientId))) {
+			const body = `${JSON.stringify({ type: "ai", mode: "full", reason: "limited" })}\n${JSON.stringify({ type: "done", totalMs: 0 })}\n`;
+			return new Response(body, {
+				status: 200,
+				headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" },
+			});
 		}
 	}
 
@@ -64,14 +77,12 @@ export async function handleSearch(request: Request): Promise<Response> {
 		replyLanguage: languageTag(body.lang) ?? searchLanguage,
 		...(body.history && body.history.length > 0 ? { history: body.history } : {}),
 		// A stable, non-reversible client tag for the AI daily generation limit.
-		clientId: hashKey(address),
+		clientId,
 		page: body.page,
 		safeSearch: body.safe,
 		...(aiMode ? { ai: true } : {}),
 	};
-	const cache = laneCache(caches.default);
-	const aiCache = env.AI_CACHE ? kvLaneCache(env.AI_CACHE) : cache;
-	const ai = createAiService(env, aiCache);
+	const ai = createAiService(env, aiCache, limits);
 	const chain = selectModel(judgeConfig(env), body.m);
 	const judge = guarded(
 		chain,

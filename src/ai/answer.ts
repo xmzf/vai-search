@@ -21,7 +21,7 @@
 import { OFF_TOPIC, canonicalUrl, compareItems, type RankedItem } from "../search/rank.ts";
 import { hostOf, truncate } from "../search/text.ts";
 
-export const AI_PROMPT_VERSION = "v7";
+export const AI_PROMPT_VERSION = "v8";
 export const AI_ANSWER_VERSION = 1;
 
 export type AiMode = "overview" | "full";
@@ -76,10 +76,11 @@ export interface NormalisedDraft {
 	sections: AiSection[];
 }
 
-const CITATION = /\[\s*(\d+)\s*\]|【\s*(\d+)\s*】/g;
+const CITATION_PART = /\[\s*\d+\s*\]|【\s*\d+\s*】/g;
+const CODE_SEGMENT = /(```[\s\S]*?(?:```|$)|`[^`\n]*`)/;
 
-/** Plain single-line text: strips light Markdown, caps length. */
-function plain(value: unknown, max: number): string {
+/** Single-line title text: strips inline Markdown markers and collapses whitespace. */
+export function plainHeading(value: unknown, max: number): string {
 	if (typeof value !== "string") return "";
 	const text = value
 		.replace(/\r\n?/g, "\n")
@@ -92,44 +93,79 @@ function plain(value: unknown, max: number): string {
 	return truncate(text, max);
 }
 
-/** Keeps only valid citation markers, normalised to `[n]`. */
-export function normaliseCitations(text: string, maxSources: number): { text: string; cites: number[] } {
-	const cites = new Set<number>();
-	const cleaned = text
-		.replace(CITATION, (_match, square: string | undefined, wide: string | undefined) => {
-			const n = Number(square ?? wide);
-			if (Number.isInteger(n) && n >= 1 && n <= maxSources) {
-				cites.add(n);
-				return `[${n}]`;
-			}
-			return "";
-		})
-		.replace(/\s+([.,;:!?，。；：！？])/g, "$1")
-		.replace(/\s{2,}/g, " ")
-		.trim();
-	return { text: cleaned, cites: [...cites].sort((a, b) => a - b) };
+/** Prose for summary and bullets: keeps Markdown, code blocks and line breaks. */
+export function richText(value: unknown, max: number): string {
+	if (typeof value !== "string") return "";
+	let text = value.replace(/\r\n?/g, "\n").replace(/\u0000/g, "").trim();
+	if (text.length > max) text = `${text.slice(0, max).trimEnd()}…`;
+	return text;
 }
 
-/** Pulls the first JSON object out of a model reply, with or without code fences. */
+/**
+ * Keeps only valid citation markers, normalised to `[n]`. Code fences and
+ * inline code are left untouched, so `[1]` inside code stays literal.
+ */
+export function normaliseCitations(text: string, maxSources: number): { text: string; cites: number[] } {
+	const cites = new Set<number>();
+	const parts = text.split(CODE_SEGMENT);
+	const cleaned = parts.map((part, index) => {
+		// The capturing group in CODE_SEGMENT puts code segments at odd indices.
+		if (index % 2 === 1) return part;
+		return part
+			.replace(CITATION_PART, (match) => {
+				const n = Number(/\d+/.exec(match)?.[0]);
+				if (Number.isInteger(n) && n >= 1 && n <= maxSources) {
+					cites.add(n);
+					return `[${n}]`;
+				}
+				return "";
+			})
+			.replace(/[ \t]+([.,;:!?，。；：！？])/g, "$1")
+			.replace(/[ \t]{2,}/g, " ");
+	});
+	return { text: cleaned.join("").trim(), cites: [...cites].sort((a, b) => a - b) };
+}
+
+/**
+ * Pulls the first balanced JSON object out of a model reply, even when it is
+ * wrapped in code fences or its strings hold code blocks with braces.
+ */
 export function parseJsonObject(text: string): unknown {
-	const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
-	const body = fenced ? fenced[1]! : text;
-	const start = body.indexOf("{");
-	const end = body.lastIndexOf("}");
-	if (start === -1 || end <= start) return null;
-	try {
-		return JSON.parse(body.slice(start, end + 1));
-	} catch {
-		return null;
+	const start = text.indexOf("{");
+	if (start === -1) return null;
+	let depth = 0;
+	let inString = false;
+	let escaped = false;
+	for (let index = start; index < text.length; index += 1) {
+		const ch = text[index]!;
+		if (inString) {
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === '"') inString = false;
+			continue;
+		}
+		if (ch === '"') inString = true;
+		else if (ch === "{") depth += 1;
+		else if (ch === "}") {
+			depth -= 1;
+			if (depth === 0) {
+				try {
+					return JSON.parse(text.slice(start, index + 1));
+				} catch {
+					return null;
+				}
+			}
+		}
 	}
+	return null;
 }
 
 /** Checks and cleans a model's draft against the number of sources it was given. */
 export function normaliseDraft(raw: unknown, maxSources: number, mode: AiMode): NormalisedDraft | null {
 	if (!raw || typeof raw !== "object") return null;
 	const record = raw as Record<string, unknown>;
-	const heading = plain(record.heading, 80);
-	const summary = normaliseCitations(plain(record.summary, 2400), maxSources);
+	const heading = plainHeading(record.heading, 80);
+	const summary = normaliseCitations(richText(record.summary, 8000), maxSources);
 	if (!summary.text) return null;
 
 	const sections: AiSection[] = [];
@@ -137,13 +173,13 @@ export function normaliseDraft(raw: unknown, maxSources: number, mode: AiMode): 
 		for (const entry of record.sections.slice(0, 5)) {
 			if (!entry || typeof entry !== "object") continue;
 			const section = entry as Record<string, unknown>;
-			const sectionHeading = plain(section.heading, 80);
+			const sectionHeading = plainHeading(section.heading, 80);
 			const rawBullets = Array.isArray(section.bullets) ? section.bullets : Array.isArray(section.points) ? section.points : [];
 			const bullets: AiBullet[] = [];
 			for (const entryBullet of rawBullets.slice(0, 4)) {
 				if (!entryBullet || typeof entryBullet !== "object") continue;
 				const bullet = entryBullet as Record<string, unknown>;
-				const cleaned = normaliseCitations(plain(bullet.text, 600), maxSources);
+				const cleaned = normaliseCitations(richText(bullet.text, 4000), maxSources);
 				const cites = new Set<number>(cleaned.cites);
 				if (Array.isArray(bullet.cites)) {
 					for (const value of bullet.cites) {

@@ -25,6 +25,7 @@ import {
 	type PartialAnswer,
 } from "./answer.ts";
 import { streamSummary, summaryConfig, type SummaryConfig } from "./generate.ts";
+import { createLimitStore, kvLimitStore, takeGeneration, type LimitStore } from "./limits.ts";
 import { partialAnswer } from "./partial.ts";
 import type { PromptHistory } from "./prompt.ts";
 import { hashKey, type LaneCache } from "../search/cache.ts";
@@ -72,13 +73,6 @@ const MAX_OUTPUT_CHARS = 24_000;
 /** Minimum gap between two partial snapshots. */
 const PARTIAL_INTERVAL_MS = 80;
 
-/** Uncached AI conversations allowed per IP per UTC day. */
-export const AI_DAILY_PER_IP = 10;
-/** Uncached overviews allowed per IP per UTC day (overviews are not conversations). */
-export const AI_DAILY_OVERVIEW_PER_IP = 20;
-/** Uncached generations allowed across the whole deployment per UTC day. */
-export const AI_DAILY_TOTAL = 200;
-
 /** How long an answer stays fresh; time-sensitive windows expire sooner. */
 const TTL_SECONDS: Record<WindowId, number> = {
 	any: 7 * 24 * 3600,
@@ -95,48 +89,30 @@ function cacheKey(mode: AiMode, request: AiRequest): string {
 	return `ai|${AI_ANSWER_VERSION}|${AI_PROMPT_VERSION}|${request.language}|${request.window}|${mode}|${hashKey(material)}`;
 }
 
-/** Counts an uncached generation against the per-IP and global daily ceilings. */
-async function allowGeneration(cache: LaneCache, clientId: string | undefined, mode: AiMode): Promise<boolean> {
-	const day = new Date().toISOString().slice(0, 10);
-	const totalKey = `aiq|v2|${day}|total`;
-	const total = Number.parseInt((await cache.get(totalKey)) ?? "0", 10) || 0;
-	if (total >= AI_DAILY_TOTAL) return false;
-	const limit = mode === "full" ? AI_DAILY_PER_IP : AI_DAILY_OVERVIEW_PER_IP;
-	const ipKey = clientId ? `aiq|v2|${day}|${mode === "full" ? "ip" : "ov"}|${clientId}` : undefined;
-	let perIp = 0;
-	if (ipKey) {
-		perIp = Number.parseInt((await cache.get(ipKey)) ?? "0", 10) || 0;
-		if (perIp >= limit) return false;
-	}
-	// The date is in the key; a 25-hour TTL is enough to let it lapse.
-	await cache.put(totalKey, String(total + 1), 25 * 3600);
-	if (ipKey) await cache.put(ipKey, String(perIp + 1), 25 * 3600);
-	return true;
-}
-
-export function aiService(config: SummaryConfig, cache: LaneCache): AiService {
+export function aiService(config: SummaryConfig, cache: LaneCache, limits: LimitStore = kvLimitStore(cache)): AiService {
 	const collect = async (mode: AiMode, request: AiRequest, signal?: AbortSignal): Promise<AiOutcome> => {
 		let outcome: AiOutcome | undefined;
-		for await (const step of answerStream(config, cache, mode, request, signal)) {
+		for await (const step of answerStream(config, cache, limits, mode, request, signal)) {
 			if (step.outcome) outcome = step.outcome;
 		}
 		return outcome ?? { reason: "failed" };
 	};
 	return {
-		stream: (mode, request, signal) => answerStream(config, cache, mode, request, signal),
+		stream: (mode, request, signal) => answerStream(config, cache, limits, mode, request, signal),
 		overview: (request, signal) => collect("overview", request, signal),
 		full: (request, signal) => collect("full", request, signal),
 	};
 }
 
-export function createAiService(env: unknown, cache: LaneCache): AiService | undefined {
+export function createAiService(env: unknown, cache: LaneCache, limits?: LimitStore): AiService | undefined {
 	const config = summaryConfig(env);
-	return config ? aiService(config, cache) : undefined;
+	return config ? aiService(config, cache, limits ?? createLimitStore(env, cache)) : undefined;
 }
 
 async function* answerStream(
 	config: SummaryConfig,
 	cache: LaneCache,
+	limits: LimitStore,
 	mode: AiMode,
 	request: AiRequest,
 	signal?: AbortSignal,
@@ -163,7 +139,7 @@ async function* answerStream(
 		}
 	}
 
-	if (!(await allowGeneration(cache, request.clientId, mode))) {
+	if (!(await takeGeneration(limits, mode, request.clientId))) {
 		yield { outcome: { reason: "limited" } };
 		return;
 	}

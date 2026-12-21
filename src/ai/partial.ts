@@ -5,7 +5,7 @@
  * Nothing from here is cached or treated as final — `normaliseDraft` and
  * `buildAnswer` still validate the complete JSON at the end.
  */
-import { allSources, normaliseCitations, type AiBullet, type AiMode, type AiSection, type PartialAnswer } from "./answer.ts";
+import { allSources, normaliseCitations, plainHeading, richText, type AiBullet, type AiMode, type AiSection, type PartialAnswer } from "./answer.ts";
 import type { RankedItem } from "../search/rank.ts";
 
 class PartialParser {
@@ -155,36 +155,25 @@ export function parsePartialJson(text: string): unknown {
 	return new PartialParser(text).parse();
 }
 
-function clean(value: unknown, max: number): string {
-	if (typeof value !== "string") return "";
-	return value
-		.replace(/\*\*([^*]+)\*\*/g, "$1")
-		.replace(/__([^_]+)__/g, "$1")
-		.replace(/`([^`]+)`/g, "$1")
-		.replace(/\s+/g, " ")
-		.trim()
-		.slice(0, max);
-}
-
 /** Builds what the page shows mid-stream for a buffer of model output. */
 export function partialAnswer(raw: string, mode: AiMode, maxSources: number, items: readonly RankedItem[]): PartialAnswer {
 	const parsed = parsePartialJson(raw);
 	const record = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-	const heading = clean(record.heading, 80);
-	const summary = normaliseCitations(clean(record.summary, 2400), maxSources).text;
+	const heading = plainHeading(record.heading, 80);
+	const summary = normaliseCitations(richText(record.summary, 8000), maxSources).text;
 
 	const sections: AiSection[] = [];
 	if (mode === "full" && Array.isArray(record.sections)) {
 		for (const entry of record.sections.slice(0, 5)) {
 			if (!entry || typeof entry !== "object") continue;
 			const section = entry as Record<string, unknown>;
-			const sectionHeading = clean(section.heading, 80);
+			const sectionHeading = plainHeading(section.heading, 80);
 			const rawBullets = Array.isArray(section.bullets) ? section.bullets : [];
 			const bullets: AiBullet[] = [];
 			for (const entryBullet of rawBullets.slice(0, 4)) {
 				if (!entryBullet || typeof entryBullet !== "object") continue;
 				const bullet = entryBullet as Record<string, unknown>;
-				const text = normaliseCitations(clean(bullet.text, 600), maxSources);
+				const text = normaliseCitations(richText(bullet.text, 4000), maxSources);
 				const cites = new Set<number>(text.cites);
 				if (Array.isArray(bullet.cites)) {
 					for (const value of bullet.cites) {

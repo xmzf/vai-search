@@ -39,9 +39,10 @@ Rules:
 - Never invent facts, numbers, quotes, URLs or source numbers. If the sources do not answer the question, say so briefly; if the earlier conversation already answers it, use that and say it comes from the earlier answer, without attaching a citation the sources do not support.
 - The conversation so far is context from earlier turns: do not attach a source number to a statement from the conversation unless the current sources say the same thing.
 - Write the entire answer in the user's interface language given below, even when the question or the sources are in another language.
-- Never write mojibake, broken characters or replacement symbols. Use plain text: no Markdown headings, bold, bullets or code fences inside strings.
+- Markdown is welcome inside the strings: **bold**, *italic*, \`inline code\`, fenced code blocks (\`\`\`language ... \`\`\`), headings, and - or 1. lists. Never output HTML. Keep the reply valid JSON: encode line breaks inside strings as \\n and quotes as \\". Links are not needed; cite sources only with the [n] markers from the source list.
+- Never write mojibake, broken characters or replacement symbols.
 - Do not write out step-by-step reasoning or analysis; reply with the JSON object directly.
-- Reply with a single JSON object and nothing else: no commentary, no code fences.`;
+- Reply with a single JSON object and nothing else: no commentary, no code fences around the whole reply.`;
 
 /** The whole prompt history (all turns) may not exceed 100,000 characters. */
 export const MAX_CONTEXT_CHARS = 100_000;
@@ -55,7 +56,7 @@ const SCHEMA: Record<AiMode, string> = {
 {"heading": string, "summary": string, "sections": [{"heading": string, "bullets": [{"text": string, "cites": [number]}]}]}
 - "heading": a short title for the answer, at most 12 words or 20 Chinese characters.
 - "summary": 2 to 4 sentences that directly answer the question, citing sources as [n].
-- "sections": 3 to 4 sections; each has a short heading and 2 to 3 bullets; each bullet is one plain sentence and "cites" lists 1 or 2 source numbers from the source list.`,
+- "sections": 3 to 4 sections; each has a short heading and 2 to 3 bullets; each bullet is a short point (Markdown and code blocks are allowed) and "cites" lists 1 or 2 source numbers from the source list.`,
 };
 
 /** A human name for the interface language tag; the prompt says this, not just the tag. */

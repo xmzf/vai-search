@@ -1471,6 +1471,66 @@
 	width: 66%;
 }
 
+/* Markdown inside AI answers */
+
+.ai-answer-summary .md-inline-code,
+.ai-point-text .md-inline-code,
+.ai-overview-text .md-inline-code {
+	padding: 1px 5px;
+	border-radius: 4px;
+	background: var(--md-sys-color-surface-container-high);
+	font-family: var(--font-mono);
+	font-size: 0.88em;
+}
+
+.ai-overview-text .md-inline-code {
+	background: var(--md-sys-color-surface);
+	color: var(--md-sys-color-on-surface);
+}
+
+.md-code-block {
+	display: block;
+	margin: 8px 0;
+	padding: 10px 12px;
+	border-radius: var(--shape-sm);
+	background: var(--md-sys-color-surface-container-highest);
+	color: var(--md-sys-color-on-surface);
+	font-family: var(--font-mono);
+	font-size: 13px;
+	line-height: 20px;
+	white-space: pre;
+	overflow-x: auto;
+	text-align: left;
+}
+
+.ai-overview-text .md-code-block {
+	background: var(--md-sys-color-surface);
+}
+
+.ai-md-link {
+	color: var(--md-sys-color-primary);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.ai-overview-text .ai-md-link {
+	color: var(--md-sys-color-on-secondary-container);
+	font-weight: 500;
+}
+
+.md-heading {
+	font-weight: 600;
+}
+
+.md-bullet {
+	color: var(--md-sys-color-on-surface-variant);
+}
+
+.ai-overview-text .md-bullet {
+	color: inherit;
+	opacity: 0.7;
+}
+
 .ai-stream-caret {
 	display: inline-block;
 	width: 7px;
