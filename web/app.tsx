@@ -5,6 +5,7 @@ import { Results } from "./components/Results.tsx";
 import { prefs, useT } from "./prefs.ts";
 import { useStore } from "./store.ts";
 import { route, searchKey } from "./router.ts";
+import { pageSeo } from "./seo.ts";
 
 /** The address decides the page: the start page, a search, or the about page. */
 export function App() {
@@ -17,9 +18,15 @@ export function App() {
 	}, [lang]);
 
 	const title = current.name === "search" ? t("app.title.search", { q: current.params.q }) : current.name === "about" ? t("about.title") : t("app.title");
+	const pathname = window.location.pathname;
 	useEffect(() => {
 		document.title = title;
 	}, [title]);
+	useEffect(() => {
+		const { markup } = pageSeo(pathname, lang);
+		document.head.querySelectorAll("[data-page-seo]").forEach((element) => element.remove());
+		document.head.insertAdjacentHTML("beforeend", markup);
+	}, [pathname, lang]);
 
 	useEffect(() => {
 		// "/" puts the cursor in the search box, as it does on other search engines.

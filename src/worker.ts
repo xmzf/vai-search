@@ -5,6 +5,7 @@ import { json } from "./api/http.ts";
 import { handleConfig, handleSearch } from "./api/search.ts";
 import { handleSuggest } from "./api/suggest.ts";
 import { laneCache } from "./search/cache.ts";
+import { addPublicPageSeo } from "./seo.ts";
 
 /**
  * vAI Search on Cloudflare Workers.
@@ -47,7 +48,7 @@ async function api(request: Request, url: URL): Promise<Response> {
 export default {
 	async fetch(request): Promise<Response> {
 		const url = new URL(request.url);
-		const response = url.pathname.startsWith("/api/") || url.pathname === "/healthz" ? await api(request, url) : await env.ASSETS.fetch(request);
-		return secure(response);
+		if (url.pathname.startsWith("/api/") || url.pathname === "/healthz") return secure(await api(request, url));
+		return secure(addPublicPageSeo(await env.ASSETS.fetch(request), url.pathname));
 	},
 } satisfies ExportedHandler;
