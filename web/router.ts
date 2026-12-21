@@ -19,13 +19,14 @@ export interface SearchParams {
 	sort: SortMode;
 }
 
-export type Route = { name: "home" } | { name: "about" } | { name: "search"; params: SearchParams };
+export type Route = { name: "home" } | { name: "about" } | { name: "login" } | { name: "search"; params: SearchParams };
 
 const MAX_PAGE = 5;
 
 function parseRoute(): Route {
 	const { pathname, search } = window.location;
 	if (pathname === "/about" || pathname.startsWith("/about/")) return { name: "about" };
+	if (pathname === "/login" || pathname.startsWith("/login/")) return { name: "login" };
 	if (pathname !== "/search") return { name: "home" };
 
 	const params = new URLSearchParams(search);

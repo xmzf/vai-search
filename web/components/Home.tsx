@@ -1,4 +1,5 @@
 import { Icon } from "./Icon.tsx";
+import { AccountMenu } from "./AccountMenu.tsx";
 import { Footer } from "./Footer.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
@@ -30,6 +31,7 @@ export function Home() {
 					</span>
 				</button>
 				<SettingsMenu />
+				<AccountMenu />
 			</header>
 			<main class="home-main">
 				<h1 class="home-title">

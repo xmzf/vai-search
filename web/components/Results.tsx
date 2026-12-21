@@ -1,6 +1,7 @@
 import { Fragment } from "preact";
 import { useMemo, useState } from "preact/hooks";
 import { Icon } from "./Icon.tsx";
+import { AccountMenu } from "./AccountMenu.tsx";
 import { AiOverview } from "./AiOverview.tsx";
 import { AiPage } from "./AiPage.tsx";
 import { FilterBar } from "./FilterBar.tsx";
@@ -77,7 +78,10 @@ function ResultsPage({ params }: { params: SearchParams }) {
 			<header class="topbar">
 				<Wordmark />
 				<SearchBox size="small" query={params.q} scope={{ vertical: params.vertical, window: params.window, sources: params.sources }} />
-				<SettingsMenu />
+				<div class="topbar-actions">
+					<SettingsMenu />
+					<AccountMenu />
+				</div>
 			</header>
 			<FilterBar params={params} state={state} />
 			{waiting && (

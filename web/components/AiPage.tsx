@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { TargetedInputEvent } from "preact";
 import { AiFavicon, AiSourceChip, AiText } from "./AiParts.tsx";
+import { AccountMenu } from "./AccountMenu.tsx";
 import { FilterBar } from "./FilterBar.tsx";
 import { Footer } from "./Footer.tsx";
 import { AiIcon, Icon } from "./Icon.tsx";
@@ -125,7 +126,10 @@ export function AiPage({ params }: { params: SearchParams }) {
 			<header class="topbar">
 				<Wordmark />
 				<SearchBox size="small" query={params.q} scope={{ vertical: params.vertical, window: params.window, sources: params.sources }} />
-				<SettingsMenu />
+				<div class="topbar-actions">
+					<SettingsMenu />
+					<AccountMenu />
+				</div>
 			</header>
 			<FilterBar params={params} state={state} />
 			{(state.status === "searching" || submitting) && (

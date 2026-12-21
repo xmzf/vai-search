@@ -11,6 +11,7 @@
 - **搜索与筛选** 首页可直接切换 AI 模式，或选择图片、视频、资讯、学术和代码搜索。结果页可在「筛选」中一次应用时间、排序和多项来源设置。点击图片打开预览，用左右方向键切换，按 Esc 关闭。
 - **AI 概览与 AI 模式**：`全部` 页在结果上方按需出现一张可折叠的 AI 概览卡（流式写入、内嵌 [n] 引用编号、可展开的来源列表）；`AI 模式` 是流式的完整分节回答、要点后来源胶囊、右侧「引用」面板和底部追问框。复制回答时会附上引用网址。判官（Clef）决定“有没有必要出概览”，**正文由单独的 OpenAI 兼容语言模型（Lunora `deepseek-v4.1-flash`）生成**，并按用户所选的**界面语言**（中文/English）回答；回答支持 Markdown 与代码块渲染；同一问题的答案存 KV，其他用户直接复用，不再调用模型。
 - **SEO / GEO**：首页与「关于」页由 Worker 注入各自的 title、description、canonical、Open Graph 与 JSON-LD（`src/seo.ts`、`web/seo.ts`），搜索结果等 SPA 回退页保持 `noindex`；提供 `sitemap.xml`、`llms.txt` 并在 robots 里声明站点地图。
+- **热土账号登录**：右上角是 Google 风格的「登录」按钮 / 头像菜单，`/login` 是居中的 Google 风格登录卡片；点击后跳转热土统一身份，登录成功回到原页面，退出在头像菜单里。详见「热土账号登录」一节。
 - **Material Design 3**：整套颜色令牌由 `scripts/tokens.mjs` 从一个种子色（`#5b5ce2`）生成（TONAL_SPOT 方案，浅色与深色两套）；形状、层级、字体比例、状态层与动效都是 MD3 的写法。图标来自 Material Symbols，打包成内联路径，没有图标字体。
 - **中英双语**：默认跟随浏览器语言（中文→简体中文，其余→English），设置里可随时切换；深色 / 浅色 / 跟随系统同样在设置里切换，只保存在本机。
 - **为中国大陆访问而做的取舍**：没有任何外部字体或 CDN；搜索结果里的 Wikipedia、YouTube 图片由 Worker 代理（`/api/image`）；站点图标由 `/api/favicon` 代理，取不到时显示首字母头像。
@@ -47,7 +48,7 @@
 src/                     Worker 后端（TypeScript，由 cf build 打包）
   worker.ts              路由：/api/* 与 /healthz；其余请求交给静态资源
   pipeline.ts            流式搜索管线：判官 → 每来源一条通道 → 重排 → NDJSON 事件
-  api/                   search（POST，NDJSON）、suggest、favicon、image、config、校验与同源头校验
+  api/                   search（POST，NDJSON）、auth（热土登录回调与 /api/me）、suggest、favicon、image、config、校验与同源头校验
   ai/                    AI 答案格式、系统提示词、语言模型客户端、跨用户复用缓存
   judge/                 判官接口；启发式判官（内置，永远可用）；System One 决策模型客户端（Clef、Jev 等）
   search/                来源表、SearXNG 适配器、Yahoo! JAPAN 解析、Brave 链接还原、直连引擎、排序/合并/稳定序/新鲜度/缓存
@@ -97,6 +98,7 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 | --- | --- | --- |
 | `SEARXNG_URL` | 文本 | VPS 网关的隧道地址，默认 `https://s-api.xmzf.space` |
 | `SEARXNG_KEY` | 密钥 | Worker 与网关共享的访问密钥（请求头 `x-vai-key`）。`.dev.vars` 里填，部署时 `--secrets-file .dev.vars` 上传 |
+| `RENGINE_TOKEN` | 密钥 | 热土引擎软件 Token（软件 `vAI_Search`，ID 94），用于换取登录 Key 和签名会话 Cookie；放在 `.dev.vars` / GitHub Actions Secrets，不进仓库 |
 | `AI` | Workers AI 绑定 | 决策模型判官跑在这里（`bindings.ai({ dev: { remote: true } })`），不需要密钥 |
 | `JEV_PROVIDERS` | 文本 | 判官模型链，按顺序回退：`clef,clef-flash`（Cloudflare 的开源决策模型） |
 | `AI_CACHE` | KV 绑定 | AI 答案跨机房复用；命名空间 `vai-search-ai-cache` |
@@ -112,7 +114,19 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 
 ## 自动部署
 
-推送到 `main` 后由 GitHub Actions 自动部署（`.github/workflows/deploy.yml`）：依次运行 `pnpm typecheck`、`pnpm test`、`pnpm build`，再用项目内的 `cf` 执行 `cf deploy --prebuilt --secrets-file .dev.vars`。仓库 Secrets 需要 `CLOUDFLARE_API_TOKEN`（Workers Scripts/KV/D1/Routes 权限的受限令牌）、`SEARXNG_KEY`、`SUMMARY_API_KEY`、`TYPESAFE_API_KEY`（占位 `unset`）。也可以本地手动 `pnpm deploy`。
+推送到 `main` 后由 GitHub Actions 自动部署（`.github/workflows/deploy.yml`）：依次运行 `pnpm typecheck`、`pnpm test`、`pnpm build`，再用项目内的 `cf` 执行 `cf deploy --prebuilt --secrets-file .dev.vars`。仓库 Secrets 需要 `CLOUDFLARE_API_TOKEN`（Workers Scripts/KV/D1/Routes 权限的受限令牌）、`SEARXNG_KEY`、`SUMMARY_API_KEY`、`RENGINE_TOKEN`、`TYPESAFE_API_KEY`（占位 `unset`）。也可以本地手动 `pnpm deploy`。
+
+## 热土账号登录
+
+登录走热土引擎统一身份（REngine）的登录链接 + OAuth 风格授权码模式（`TE=true`）：
+
+1. `GET /auth/login?next=/search?...`：Worker 用 `RENGINE_TOKEN` 调 `GET https://api.rengine.top/login-token` 换取 10 分钟有效的 `login_key`，生成随机 `state` 写入 HttpOnly Cookie，然后 302 到 `https://authlogin.rengine.top/?port=<回调>&type=loginkey&v=<login_key>&state=<state>&env=web&TE=true`。
+2. 用户在热土完成登录（含 2FA）后回跳 `GET /auth/callback?type=code&v=<授权码>&state=...`：校验 `state`，Worker 在服务端调 `POST https://api.rengine.top/exchange` 换用户 access_token（只存在 Worker 内存，绝不进浏览器），再调 `/verify-access-token` 和 `/get-user-by-token` 取用户信息。
+3. Worker 用 HMAC-SHA256（密钥由 `RENGINE_TOKEN` 派生）签发 `vai_session` HttpOnly + Secure + SameSite=Lax Cookie（30 天，含 uuid / 用户名 / 邮箱 / 过期时间），302 回 `next`。
+4. `GET /api/me` 返回当前登录用户；`POST /auth/logout` 清 Cookie。
+5. 前端 `web/auth.ts` 维护会话状态：首页、结果页、AI 页和关于页右上角显示 Google 风格的「登录」胶囊或首字母头像（下拉显示姓名/邮箱与退出登录）；`/login` 是居中的 Google 风格登录卡片，已登录时显示账号并提供继续/退出。
+
+`/auth/*` 必须在 `cloudflare.config.ts` 的 `assets.runWorkerFirst` 中，否则会被 SPA 回退吞掉。
 
 ## 判官与 Jev 模型
 
@@ -204,6 +218,10 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 | `GET /api/favicon?host=` | 站点图标（DuckDuckGo 图标服务 → Google s2），失败 404，页面回退为首字母头像 |
 | `GET /api/image?url=` | 只代理 `upload.wikimedia.org`、`thumb.wikimedia.org`、`i.ytimg.com`、`img.youtube.com` 图片（其余主机一律 404，不是开放代理） |
 | `GET /api/config` | 部署能力：判官模式、可用模型、各来源是否可用（不含任何密钥） |
+| `GET /api/me` | 当前热土登录状态：`{ authenticated, user }`，`no-store` |
+| `GET /auth/login?next=` | 开始热土账号登录，302 到 `authlogin.rengine.top` |
+| `GET /auth/callback` | 热土登录回调：校验 state、换 token、签发会话 Cookie 后跳回 `next` |
+| `POST /auth/logout` | 退出登录，清会话 Cookie（要求同源） |
 | `GET /healthz` | `{ ok: true, colo }` |
 
 ## 设计实现

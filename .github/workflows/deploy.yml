@@ -42,11 +42,13 @@ jobs:
           SEARXNG_KEY: ${{ secrets.SEARXNG_KEY }}
           SUMMARY_API_KEY: ${{ secrets.SUMMARY_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          RENGINE_TOKEN: ${{ secrets.RENGINE_TOKEN }}
         run: |
           cat > .dev.vars <<EOF
           SEARXNG_KEY=${SEARXNG_KEY}
           SUMMARY_API_KEY=${SUMMARY_API_KEY}
           TYPESAFE_API_KEY=${TYPESAFE_API_KEY}
+          RENGINE_TOKEN=${RENGINE_TOKEN}
           EOF
 
       - name: Build

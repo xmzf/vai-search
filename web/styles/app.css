@@ -2333,6 +2333,306 @@ body:has(dialog[open]) {
 	white-space: nowrap;
 }
 
+/* Account menu and login page */
+
+.topbar-actions {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+	margin-left: auto;
+}
+
+.topbar .topbar-actions .popover-root {
+	margin-left: 0;
+}
+
+.account-placeholder {
+	display: inline-block;
+	width: 34px;
+	height: 34px;
+	flex: none;
+}
+
+.account-signin {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	height: 36px;
+	padding: 0 16px;
+	border-radius: var(--shape-full);
+	background: var(--md-sys-color-primary);
+	color: var(--md-sys-color-on-primary);
+	font: var(--type-label-large);
+	white-space: nowrap;
+	transition: box-shadow var(--duration-short) var(--easing-standard);
+}
+
+.account-signin:hover {
+	box-shadow: inset 0 0 0 999px rgba(255, 255, 255, 0.08);
+}
+
+.account-avatar {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 34px;
+	height: 34px;
+	border-radius: var(--shape-full);
+	background: var(--md-sys-color-primary-container);
+	color: var(--md-sys-color-on-primary-container);
+	font: var(--type-title-small);
+	font-weight: 600;
+	transition: box-shadow var(--duration-short) var(--easing-standard);
+}
+
+.account-avatar:hover,
+.account-avatar.is-open {
+	box-shadow: 0 0 0 2px var(--md-sys-color-primary);
+}
+
+.account-avatar-large {
+	width: 44px;
+	height: 44px;
+	font: var(--type-title-medium);
+	font-weight: 600;
+}
+
+.account-menu {
+	width: 280px;
+	padding: 8px 0 4px;
+}
+
+.account-menu-head {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 8px 16px 12px;
+}
+
+.account-menu-id {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.account-menu-name {
+	font: var(--type-title-small);
+	color: var(--md-sys-color-on-surface);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.account-menu-email {
+	font: var(--type-body-small);
+	color: var(--md-sys-color-on-surface-variant);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.account-menu-note {
+	margin: 0 16px 8px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--md-sys-color-outline-variant);
+	font: var(--type-body-small);
+	color: var(--md-sys-color-on-surface-variant);
+}
+
+.account-menu-signout {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	height: 44px;
+	padding: 0 16px;
+	font: var(--type-label-large);
+	color: var(--md-sys-color-on-surface);
+	text-align: left;
+	transition: background-color var(--duration-short) var(--easing-standard);
+}
+
+.account-menu-signout:hover {
+	background: var(--md-sys-state-on-surface-hover);
+}
+
+.account-menu-signout .icon {
+	color: var(--md-sys-color-on-surface-variant);
+}
+
+.login-page {
+	display: flex;
+	flex-direction: column;
+	min-height: 100vh;
+	min-height: 100dvh;
+	background: var(--md-sys-color-surface);
+}
+
+.login-top {
+	padding: 20px var(--gutter);
+}
+
+.login-brand {
+	display: inline-flex;
+}
+
+.login-main {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	padding: 16px var(--gutter) 72px;
+}
+
+.login-card {
+	width: 100%;
+	max-width: 448px;
+	padding: 40px 40px 24px;
+	border: 1px solid var(--md-sys-color-outline-variant);
+	border-radius: var(--shape-xl);
+	background: var(--md-sys-color-surface-container-lowest);
+	box-shadow: 0 1px 2px rgba(16, 24, 64, 0.06), 0 12px 32px -18px rgba(16, 24, 64, 0.22);
+}
+
+.login-title {
+	font: var(--type-headline-medium);
+	font-weight: 400;
+	color: var(--md-sys-color-on-surface);
+}
+
+.login-subtitle {
+	margin-top: 12px;
+	font: var(--type-body-large);
+	color: var(--md-sys-color-on-surface);
+}
+
+.login-loading {
+	padding: 16px 0;
+	font: var(--type-body-large);
+	color: var(--md-sys-color-on-surface-variant);
+}
+
+.login-error {
+	margin-top: 18px;
+	padding: 10px 12px;
+	border-radius: var(--shape-sm);
+	background: var(--md-sys-color-error-container);
+	color: var(--md-sys-color-on-error-container);
+	font: var(--type-body-medium);
+}
+
+.login-provider {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 10px;
+	width: 100%;
+	height: 48px;
+	margin-top: 28px;
+	border: 1px solid var(--md-sys-color-outline-variant);
+	border-radius: var(--shape-full);
+	background: var(--md-sys-color-surface);
+	font: var(--type-label-large);
+	color: var(--md-sys-color-on-surface);
+	transition: background-color var(--duration-short) var(--easing-standard), border-color var(--duration-short) var(--easing-standard);
+}
+
+.login-provider:hover {
+	border-color: var(--md-sys-color-outline);
+	background: var(--md-sys-color-surface-container);
+}
+
+.login-provider .icon {
+	color: var(--md-sys-color-primary);
+}
+
+.login-note {
+	margin-top: 18px;
+	font: var(--type-body-small);
+	line-height: 18px;
+	color: var(--md-sys-color-on-surface-variant);
+}
+
+.login-account {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	margin-top: 24px;
+	padding: 14px;
+	border-radius: var(--shape-lg);
+	background: var(--md-sys-color-surface-container);
+}
+
+.login-account-text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+.login-account-name {
+	font: var(--type-title-medium);
+	color: var(--md-sys-color-on-surface);
+	overflow-wrap: anywhere;
+}
+
+.login-account-email {
+	font: var(--type-body-medium);
+	color: var(--md-sys-color-on-surface-variant);
+	overflow-wrap: anywhere;
+}
+
+.login-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	margin-top: 24px;
+}
+
+.login-signout {
+	margin-left: -12px;
+	color: var(--md-sys-color-on-surface-variant);
+}
+
+.login-continue {
+	flex: none;
+}
+
+.login-footer-links {
+	display: flex;
+	justify-content: space-between;
+	margin: 28px -12px 0;
+}
+
+.login-footer-links .text-button {
+	color: var(--md-sys-color-on-surface-variant);
+}
+
+@media (max-width: 520px) {
+	.login-card {
+		padding: 28px 22px 18px;
+	}
+
+	.login-title {
+		font-size: 24px;
+		line-height: 32px;
+	}
+
+	.login-actions {
+		flex-wrap: wrap;
+	}
+
+	.account-signin {
+		height: 34px;
+		padding: 0 12px;
+	}
+}
+
 /* ------------------------------------------------------------------ */
 /* Narrower screens                                                    */
 /* ------------------------------------------------------------------ */
