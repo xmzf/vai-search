@@ -23,7 +23,6 @@ import type { SourceId } from "../../src/search/sources.ts";
 
 /** Rows before the picture strip on the "all" tab, and how much of each kind that tab shows. */
 const STRIP_AFTER = 3;
-const STRIP_MINIMUM = 3;
 const HEADLINES_IN_ALL = 3;
 const VIDEOS_IN_ALL = 4;
 const MAX_PAGE = 5;
@@ -59,14 +58,17 @@ function ResultsPage({ params }: { params: SearchParams }) {
 	const rest = all.filter((item) => item.kind !== "image" && item.kind !== "video" && !headlines.includes(item));
 	const firstRows = rest.slice(0, STRIP_AFTER);
 	const laterRows = rest.slice(STRIP_AFTER);
-	const showStrip = mixed && images.length >= STRIP_MINIMUM;
+	const showStrip = images.length > 0;
 
 	const waiting = state.status === "searching";
 	const finished = state.status === "done";
 	const lanes = Object.entries(state.lanes) as [SourceId, LaneState | undefined][];
 	const answered = lanes.filter(([, lane]) => lane && (lane.status === "done" || lane.status === "found")).length;
 	const silent = lanes.filter(([, lane]) => lane?.status === "failed");
-	const knowledge = mixed || params.vertical === "web" ? state.infobox[0] : undefined;
+	// A knowledge panel can arrive before its source is scored. Never promote an off-topic row.
+	const knowledge = mixed || params.vertical === "web"
+		? state.infobox.find((box) => !view.offTopic.some((item) => item.url === box.url))
+		: undefined;
 
 	const pageHref = (page: number) => searchHref({ ...params, page });
 
@@ -90,7 +92,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 						<p class="corrections">
 							<span>{t("results.didYouMean")}</span>
 							{state.corrections.map((correction) => (
-								<a {...follow(searchHref({ ...params, q: correction }))} class="correction" key={correction}>
+								<a {...follow(searchHref({ ...params, q: correction, page: 1 }))} class="correction" key={correction}>
 									{correction}
 								</a>
 							))}
@@ -150,12 +152,23 @@ function ResultsPage({ params }: { params: SearchParams }) {
 								{firstRows.map((item) => (
 									<ResultRow key={item.id} item={item} />
 								))}
-								{showStrip && <ImageGrid items={images} compact limit={6} />}
+								{showStrip && (
+									<section aria-label={t("section.images")}>
+										<header class="section-head">
+											<h2 class="section-title">{t("section.images")}</h2>
+											<a {...follow(searchHref({ q: params.q, vertical: "images", window: params.window }))} class="text-button">
+												{t("results.more")}
+												<Icon name="chevron_right" size={18} />
+											</a>
+										</header>
+										<ImageGrid items={images} compact limit={6} />
+									</section>
+								)}
 								{laterRows.map((item) => (
 									<ResultRow key={item.id} item={item} />
 								))}
 							</div>
-							{mixed && videos.length > 0 && (
+							{videos.length > 0 && (
 								<section class="result-section" aria-label={t("section.videos")}>
 									<header class="section-head">
 										<h2 class="section-title">{t("section.videos")}</h2>
@@ -167,13 +180,14 @@ function ResultsPage({ params }: { params: SearchParams }) {
 									<VideoCards items={videos} limit={VIDEOS_IN_ALL} />
 								</section>
 							)}
-							{!showOffTopic && view.offTopic.length > 0 && (
-								<button type="button" class="text-button off-topic" onClick={() => setShowOffTopic(true)}>
-									<Icon name="keyboard_arrow_down" size={18} />
-									{t("status.hidden", { n: view.offTopic.length })}
-								</button>
-							)}
 						</Fragment>
+					)}
+
+					{!showOffTopic && view.offTopic.length > 0 && (
+						<button type="button" class="text-button off-topic" onClick={() => setShowOffTopic(true)}>
+							<Icon name="keyboard_arrow_down" size={18} />
+							{t("status.hidden", { n: view.offTopic.length })}
+						</button>
 					)}
 
 					{state.suggestions.length > 0 && (
@@ -208,7 +222,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 						</div>
 					)}
 
-					{finished && all.length > 0 && (params.page > 1 || all.length >= 8) && (
+					{finished && (params.page > 1 || all.length >= 8) && (
 						<nav class="pager" aria-label={t("app.name")}>
 							{params.page > 1 ? (
 								<a {...follow(pageHref(params.page - 1))} class="pager-link" aria-label={t("pager.previous")}>

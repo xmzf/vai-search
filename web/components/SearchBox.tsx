@@ -1,9 +1,17 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import type { TargetedInputEvent, TargetedKeyboardEvent } from "preact";
-import { Icon } from "./Icon.tsx";
+import { AiIcon, Icon } from "./Icon.tsx";
 import { prefs, useT } from "../prefs.ts";
 import { navigate, searchHref, type SearchParams } from "../router.ts";
 import { useStore } from "../store.ts";
+
+const SHORTCUTS = [
+	["images", "image"],
+	["videos", "movie"],
+	["news", "news"],
+	["scholar", "school"],
+	["code", "code"],
+] as const;
 
 interface Props {
 	size: "large" | "small";
@@ -22,12 +30,28 @@ export function SearchBox({ size, query, scope }: Props) {
 	const t = useT();
 	const lang = useStore(prefs, (state) => state.lang);
 	const [value, setValue] = useState(query);
-	const [suggestions, setSuggestions] = useState<string[]>([]);
+	const [mode, setMode] = useState<SearchParams["vertical"]>("all");
+	const [matches, setMatches] = useState<{ key: string; list: string[] }>();
+	const [composing, setComposing] = useState(false);
 	const [open, setOpen] = useState(false);
 	const [active, setActive] = useState(-1);
 	const input = useRef<HTMLInputElement>(null);
 	const form = useRef<HTMLFormElement>(null);
 	const listId = useId();
+	const home = size === "large";
+	const vertical = scope?.vertical ?? mode;
+	const placeholder = vertical === "ai" ? t("search.ai")
+		: vertical === "all" ? t("search.placeholder")
+		: t("search.scope", { category: t(`tab.${vertical}`) });
+	const key = `${lang}|${value.trim()}`;
+	const suggestions = !composing && matches?.key === key ? matches.list : [];
+	const expanded = open && suggestions.length > 0;
+
+	const toggleMode = (choice: SearchParams["vertical"]) => {
+		setMode((current) => current === choice ? "all" : choice);
+		setActive(-1);
+		input.current?.focus();
+	};
 
 	useEffect(() => setValue(query), [query]);
 
@@ -38,19 +62,18 @@ export function SearchBox({ size, query, scope }: Props) {
 			return;
 		}
 		setOpen(false);
-		navigate(searchHref({ q, ...scope }));
+		setActive(-1);
+		input.current?.blur();
+		navigate(searchHref({ q, vertical, ...scope }));
 	};
 
 	// Suggestions follow the typed text; an answer to older text is dropped on the way.
 	useEffect(() => {
 		const q = value.trim();
-		if (!open || q.length === 0) {
-			setSuggestions([]);
-			return;
-		}
-		const cached = cache.get(`${lang}|${q}`);
+		if (!open || composing || !q) return;
+		const cached = cache.get(key);
 		if (cached) {
-			setSuggestions(cached);
+			setMatches({ key, list: cached });
 			return;
 		}
 		const controller = new AbortController();
@@ -62,9 +85,9 @@ export function SearchBox({ size, query, scope }: Props) {
 				const list = Array.isArray(body.suggestions)
 					? body.suggestions.filter((entry): entry is string => typeof entry === "string").slice(0, MAX_SUGGESTIONS)
 					: [];
-				cache.set(`${lang}|${q}`, list);
-				setSuggestions(list);
-				setActive(-1);
+				if (controller.signal.aborted) return;
+				cache.set(key, list);
+				setMatches({ key, list });
 			} catch {
 				// Suggestions are a nicety; the search works without them.
 			}
@@ -73,26 +96,40 @@ export function SearchBox({ size, query, scope }: Props) {
 			window.clearTimeout(timer);
 			controller.abort();
 		};
-	}, [value, open, lang]);
+	}, [value, open, lang, composing, key]);
+
+	useEffect(() => {
+		if (expanded && active >= 0) {
+			document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
+		}
+	}, [active, expanded, listId]);
 
 	useEffect(() => {
 		const onPointerDown = (event: PointerEvent) => {
-			if (!form.current?.contains(event.target as Node)) setOpen(false);
+			if (!form.current?.contains(event.target as Node)) {
+				setOpen(false);
+				setActive(-1);
+			}
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
 	}, []);
 
 	const onKeyDown = (event: TargetedKeyboardEvent<HTMLInputElement>) => {
+		if (event.isComposing || composing) return;
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			if (suggestions.length === 0) return;
 			event.preventDefault();
 			setOpen(true);
 			const step = event.key === "ArrowDown" ? 1 : -1;
-			setActive((current) => (current + step + suggestions.length) % suggestions.length);
+			setActive((current) => {
+				if (current < 0) return step > 0 ? 0 : suggestions.length - 1;
+				return (current + step + suggestions.length) % suggestions.length;
+			});
 		} else if (event.key === "Escape") {
 			setOpen(false);
-			event.currentTarget.blur();
+			setActive(-1);
+			if (!expanded) event.currentTarget.blur();
 		} else if (event.key === "Enter" && open && suggestions[active] !== undefined) {
 			// With a suggestion highlighted, Enter takes that one.
 			event.preventDefault();
@@ -101,19 +138,24 @@ export function SearchBox({ size, query, scope }: Props) {
 		}
 	};
 
-	const expanded = open && suggestions.length > 0;
 	return (
 		<form
 			ref={form}
-			class={`searchbox searchbox-${size}`}
+			class={`searchbox searchbox-${size}${open ? " is-editing" : ""}`}
 			role="search"
+			onFocusOut={(event) => {
+				if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+					setOpen(false);
+					setActive(-1);
+				}
+			}}
 			onSubmit={(event) => {
 				event.preventDefault();
-				search(value);
+				if (!composing) search(value);
 			}}
 		>
 			<div class={`searchbox-field${expanded ? " is-expanded" : ""}`}>
-				<Icon name="search" className="searchbox-leading" />
+				{home && <Icon name="search" className="searchbox-leading" />}
 				<input
 					ref={input}
 					type="text"
@@ -122,8 +164,14 @@ export function SearchBox({ size, query, scope }: Props) {
 					autocomplete="off"
 					autocapitalize="off"
 					spellcheck={false}
-					placeholder={t("search.placeholder")}
-					aria-label={t("search.label")}
+					maxLength={300}
+					placeholder={placeholder}
+					onCompositionStart={() => setComposing(true)}
+					onCompositionEnd={(event) => {
+						setValue(event.currentTarget.value);
+						setComposing(false);
+					}}
+					aria-label={vertical === "all" ? t("search.label") : placeholder}
 					role="combobox"
 					aria-expanded={expanded}
 					aria-controls={expanded ? listId : undefined}
@@ -131,10 +179,12 @@ export function SearchBox({ size, query, scope }: Props) {
 					aria-activedescendant={expanded && active >= 0 ? `${listId}-${active}` : undefined}
 					value={value}
 					onInput={(event: TargetedInputEvent<HTMLInputElement>) => {
+						setActive(-1);
 						setValue(event.currentTarget.value);
 						setOpen(true);
 					}}
 					onFocus={() => setOpen(true)}
+					onClick={() => setOpen(true)}
 					onKeyDown={onKeyDown}
 				/>
 				{value.length > 0 && (
@@ -144,15 +194,42 @@ export function SearchBox({ size, query, scope }: Props) {
 						aria-label={t("search.clear")}
 						title={t("search.clear")}
 						onClick={() => {
+							setActive(-1);
 							setValue("");
-							setOpen(false);
+							setOpen(true);
 							input.current?.focus();
 						}}
 					>
 						<Icon name="close" size={20} />
 					</button>
 				)}
+				{home && (
+					<button
+						type="button"
+						class="searchbox-ai"
+						title={t("tab.ai")}
+						aria-label={t("tab.ai")}
+						aria-pressed={mode === "ai"}
+						onClick={() => toggleMode("ai")}
+					>
+						<AiIcon />
+						<span>{t("tab.ai")}</span>
+					</button>
+				)}
+				<button type="submit" class="icon-button searchbox-submit" aria-label={t("search.label")} title={t("search.label")}>
+					<Icon name={home ? "arrow_forward" : "search"} />
+				</button>
 			</div>
+			{home && (
+				<div class="shortcuts" role="group" aria-label={t("search.category")}>
+					{SHORTCUTS.map(([id, icon]) => (
+						<button key={id} type="button" class="shortcut" aria-pressed={mode === id} onClick={() => toggleMode(id)}>
+							<Icon name={icon} size={20} />
+							{t(`tab.${id}`)}
+						</button>
+					))}
+				</div>
+			)}
 			{expanded && (
 				<ul id={listId} class="searchbox-suggestions" role="listbox" aria-label={t("search.suggestions")}>
 					{suggestions.map((suggestion, index) => (
@@ -170,6 +247,7 @@ export function SearchBox({ size, query, scope }: Props) {
 						>
 							<Icon name="search" size={18} />
 							<span>{suggestion}</span>
+							<Icon name="north_east" size={16} />
 						</li>
 					))}
 				</ul>

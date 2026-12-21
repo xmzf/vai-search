@@ -1,6 +1,5 @@
-import { useState } from "preact/hooks";
-import { Icon } from "./Icon.tsx";
-import { Popover } from "./Popover.tsx";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { AiIcon, Icon } from "./Icon.tsx";
 import { sourceLabel } from "../format.ts";
 import { prefs, useT } from "../prefs.ts";
 import { useStore } from "../store.ts";
@@ -13,43 +12,33 @@ const SORTS = ["best", "newest"] as const;
 
 interface Props {
 	params: SearchParams;
-	/** Read for what the judge chose when the page left the choice open. */
 	state: SearchState;
 }
 
-/**
- * The row under the search box: the tabs, and behind "tools" the time window,
- * the order, and which sources to ask.
- */
 export function FilterBar({ params, state }: Props) {
 	const t = useT();
-	const lang = useStore(prefs, (preferences) => preferences.lang);
-	const [tools, setTools] = useState(false);
-	const window = state.intent?.window ?? params.window;
-	const chosen = state.intent?.sources ?? params.sources;
+	const [open, setOpen] = useState(false);
+	const tabs = useRef<HTMLElement>(null);
+	const filtered = params.window !== "any" || params.sources.length > 0 || (params.vertical !== "ai" && params.sort === "newest");
 
-	const change = (next: Partial<SearchParams>) => navigate(searchHref({ ...params, ...next }), { replace: true });
-
-	const toggleSource = (id: SourceId) => {
-		const set = new Set(chosen);
-		if (set.has(id)) set.delete(id);
-		else set.add(id);
-		change({ sources: [...set], page: 1 });
-	};
-
-	// The "all" (and AI) tab offers every source; a tab only its own.
-	const groups: readonly TabId[] = params.vertical === "all" || params.vertical === "ai" ? TAB_IDS : [params.vertical];
+	useLayoutEffect(() => {
+		const row = tabs.current;
+		const current = row?.querySelector<HTMLElement>('[aria-current="page"]');
+		if (!row || !current) return;
+		// Move only the horizontal strip. The page may be restoring its scroll position.
+		row.scrollLeft = current.offsetLeft - (row.clientWidth - current.offsetWidth) / 2;
+	}, [params.vertical, t]);
 
 	return (
 		<div class="filterbar">
 			<div class="filterbar-row">
-				<nav class="tabs" aria-label={t("app.name")}>
+				<nav ref={tabs} class="tabs" aria-label={t("search.category")}>
 					{TABS.map((id) => {
-						// A tab keeps the time window; sources belong to the tab they were chosen for.
 						const selected = id === params.vertical;
-						const href = searchHref({ q: params.q, vertical: id, window: params.window, sources: selected ? params.sources : [], sort: params.sort });
+						const href = selected ? searchHref(params) : searchHref({ q: params.q, vertical: id, window: params.window, sort: params.sort });
 						return (
 							<a {...follow(href)} key={id} class={`tab${selected ? " is-selected" : ""}`} aria-current={selected ? "page" : undefined}>
+								{id === "ai" && <AiIcon />}
 								{t(`tab.${id}`)}
 							</a>
 						);
@@ -57,87 +46,123 @@ export function FilterBar({ params, state }: Props) {
 				</nav>
 				<button
 					type="button"
-					class={`chip chip-outline${tools ? " is-selected" : ""}`}
-					aria-expanded={tools}
-					aria-controls="tools"
-					onClick={() => setTools((open) => !open)}
+					class={`filter-toggle${filtered ? " is-filtered" : ""}`}
+					aria-label={t("tools.open")}
+					aria-haspopup="dialog"
+					aria-expanded={open}
+					onClick={() => setOpen(true)}
 				>
-					<Icon name="tune" size={18} />
+					<Icon name="tune" size={20} />
 					<span>{t("tools.open")}</span>
 				</button>
 			</div>
-			{tools && (
-				<div class="tools" id="tools">
-					<div class="tool-group">
-						<span class="tool-label">{t("tools.time")}</span>
-						{WINDOWS.map((entry) => (
-							<button
-								key={entry.id}
-								type="button"
-								class={`chip${window === entry.id ? " is-selected" : ""}`}
-								aria-pressed={window === entry.id}
-								onClick={() => change({ window: entry.id, page: 1 })}
-							>
-								{t(`window.${entry.id}`)}
-							</button>
-						))}
-					</div>
-					<div class="tool-group">
-						<span class="tool-label">{t("tools.sort")}</span>
-						{SORTS.map((sort) => (
-							<button
-								key={sort}
-								type="button"
-								class={`chip${params.sort === sort ? " is-selected" : ""}`}
-								aria-pressed={params.sort === sort}
-								onClick={() => change({ sort })}
-							>
-								{t(`sort.${sort}`)}
-							</button>
-						))}
-					</div>
-					<div class="tool-group">
-						<span class="tool-label">{t("tools.sources")}</span>
-						<Popover
-							label={t("tools.sources")}
-							align="left"
-							trigger={({ open, toggle, ref }) => (
-								<button ref={ref} type="button" class="chip" aria-expanded={open} onClick={toggle}>
-									<Icon name="public" size={18} />
-									<span>{t("tools.sources.all")}</span>
-									<Icon name="keyboard_arrow_down" size={18} />
-								</button>
-							)}
-						>
-							{() => (
-								<div class="source-list">
-									{groups.map((tab) => (
-										<div class="source-group" key={tab}>
-											<h3 class="source-heading">{t(`tab.${tab}`)}</h3>
-											{SOURCES.filter((source) => source.vertical === tab).map((source) => {
-												const on = chosen.includes(source.id);
-												return (
-													<button
-														key={source.id}
-														type="button"
-														role="checkbox"
-														aria-checked={on}
-														class={`source${on ? " is-selected" : ""}`}
-														onClick={() => toggleSource(source.id)}
-													>
-														<span class="source-check">{on && <Icon name="check" size={18} />}</span>
-														<span>{sourceLabel(source.id, lang)}</span>
-													</button>
-												);
-											})}
-										</div>
-									))}
-								</div>
-							)}
-						</Popover>
-					</div>
-				</div>
-			)}
+			{open && <Filters params={params} state={state} onClose={() => setOpen(false)} />}
 		</div>
+	);
+}
+
+/** Edit locally so a batch of filter changes costs a single search. */
+function Filters({ params, state, onClose }: Props & { onClose: () => void }) {
+	const dialog = useRef<HTMLDialogElement>(null);
+	const t = useT();
+	const lang = useStore(prefs, (preferences) => preferences.lang);
+	const [time, setTime] = useState(params.window);
+	const [sort, setSort] = useState(params.sort);
+	const [sources, setSources] = useState(params.sources);
+	const groups: readonly TabId[] = params.vertical === "all" || params.vertical === "ai" ? TAB_IDS : [params.vertical];
+
+	useLayoutEffect(() => {
+		dialog.current?.showModal();
+	}, []);
+
+	const toggleSource = (id: SourceId) => {
+		setSources((current) => current.includes(id) ? current.filter((source) => source !== id) : [...current, id]);
+	};
+
+	const apply = () => {
+		const changed = time !== params.window || sources.length !== params.sources.length || sources.some((id) => !params.sources.includes(id));
+		dialog.current?.close();
+		if (changed || sort !== params.sort) {
+			const next = changed ? { ...params, window: time, sort, sources, page: 1 } : { ...params, sort };
+			navigate(searchHref(next), { replace: true });
+		}
+	};
+
+	return (
+		<dialog
+			ref={dialog}
+			class="filters"
+			aria-label={t("tools.open")}
+			onClose={onClose}
+			onClick={(event) => {
+				if (event.target === event.currentTarget) dialog.current?.close();
+			}}
+		>
+			<div class="filters-content">
+				<header>
+					<h2>{t("tools.open")}</h2>
+					<button type="button" class="icon-button" aria-label={t("tools.close")} onClick={() => dialog.current?.close()}>
+						<Icon name="close" />
+					</button>
+				</header>
+				<div class="filter-options">
+					<h3>{t("tools.time")}</h3>
+					<div class="tool-group">
+						{WINDOWS.map(({ id }) => (
+							<button key={id} type="button" class={`chip${time === id ? " is-selected" : ""}`} aria-pressed={time === id} onClick={() => setTime(id)}>
+								{t(`window.${id}`)}
+							</button>
+						))}
+					</div>
+					{params.vertical !== "ai" && (
+						<>
+							<h3>{t("tools.sort")}</h3>
+							<div class="tool-group">
+								{SORTS.map((id) => (
+									<button type="button" key={id} class={`chip${sort === id ? " is-selected" : ""}`} aria-pressed={sort === id} onClick={() => setSort(id)}>
+										{t(`sort.${id}`)}
+									</button>
+								))}
+							</div>
+						</>
+					)}
+					<details class="source-list" open={params.sources.length > 0}>
+						<summary>
+							{t("tools.sources")}
+							<span>{sources.length ? t("tools.selected", { n: sources.length }) : t("tools.auto")}</span>
+							<Icon name="keyboard_arrow_down" size={20} />
+						</summary>
+						{!params.sources.length && state.intent && (
+							<p class="source-hint">{t("tools.current", { names: state.intent.sources.map((id) => sourceLabel(id, lang)).join(", ") })}</p>
+						)}
+						{groups.map((tab) => (
+							<div class="source-group" key={tab}>
+								<h3>{t(`tab.${tab}`)}</h3>
+								{SOURCES.filter((source) => source.vertical === tab).map(({ id }) => (
+									<label class="source" key={id}>
+										<input type="checkbox" checked={sources.includes(id)} onChange={() => toggleSource(id)} />
+										{sourceLabel(id, lang)}
+									</label>
+								))}
+							</div>
+						))}
+					</details>
+				</div>
+				<footer>
+					<button
+						type="button"
+						class="text-button"
+						onClick={() => {
+							setTime("any");
+							setSort("best");
+							setSources([]);
+						}}
+					>
+						{t("tools.reset")}
+					</button>
+					<button type="button" class="button button-filled" onClick={apply}>{t("tools.apply")}</button>
+				</footer>
+			</div>
+		</dialog>
 	);
 }

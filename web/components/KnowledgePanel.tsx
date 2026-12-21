@@ -11,7 +11,17 @@ export function KnowledgePanel({ box }: { box: Infobox }) {
 		<aside class="knowledge" aria-label={t("knowledge.title")}>
 			<div class="knowledge-head">
 				<h2 class="knowledge-title">{box.title}</h2>
-				{box.thumbnail && <img class="knowledge-image" src={imageUrl(box.thumbnail)} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />}
+				{box.thumbnail && (
+					<img
+						class="knowledge-image"
+						src={imageUrl(box.thumbnail)}
+						alt=""
+						loading="lazy"
+						decoding="async"
+						referrerpolicy="no-referrer"
+						onError={(event) => { event.currentTarget.hidden = true; }}
+					/>
+				)}
 			</div>
 			{box.content && <p class="knowledge-text">{truncate(box.content, 520)}</p>}
 			{box.attributes && box.attributes.length > 0 && (

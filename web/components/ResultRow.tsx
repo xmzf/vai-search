@@ -67,7 +67,8 @@ export function ResultRow({ item }: { item: RankedItem }) {
 	const age = formatAge(item, lang);
 	// A paper's date line already carries its year; the bare year chip would only repeat it.
 	const details = facts(item, lang, t).filter(([icon, text]) => !(age && icon === "calendar_month" && /^\d{4}$/.test(text)));
-	const thumbnail = item.kind === "news" && item.thumbnail ? imageUrl(item.thumbnail) : undefined;
+	const [imageFailed, setImageFailed] = useState(false);
+	const thumbnail = !imageFailed && item.kind === "news" && item.thumbnail ? imageUrl(item.thumbnail) : undefined;
 
 	return (
 		<article class={`result${thumbnail ? " result-with-thumbnail" : ""}`}>
@@ -84,7 +85,7 @@ export function ResultRow({ item }: { item: RankedItem }) {
 			</a>
 			{thumbnail && (
 				<a class="result-thumbnail" href={item.url} target="_blank" rel="noopener noreferrer" tabIndex={-1} aria-hidden="true">
-					<img src={thumbnail} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
+					<img src={thumbnail} onError={() => setImageFailed(true)} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
 				</a>
 			)}
 			{(age || details.length > 0) && (

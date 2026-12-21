@@ -1,11 +1,16 @@
+import { Icon } from "./Icon.tsx";
 import { Footer } from "./Footer.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
 import { Wordmark } from "./Wordmark.tsx";
-import { useT } from "../prefs.ts";
+import { setTheme, useT } from "../prefs.ts";
 import { follow } from "../router.ts";
 
-/** The start page: the name, one search box, and nothing else in the way. */
+function switchTheme() {
+	const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
+	setTheme(dark ? "light" : "dark");
+}
+
 export function Home() {
 	const t = useT();
 	return (
@@ -14,6 +19,16 @@ export function Home() {
 				<a {...follow("/about")} class="text-button">
 					{t("footer.about")}
 				</a>
+				<button type="button" class="icon-button theme-switch" onClick={switchTheme}>
+					<span class="to-dark" title={t("theme.dark")}>
+						<Icon name="dark_mode" size={22} />
+						<span class="visually-hidden">{t("theme.dark")}</span>
+					</span>
+					<span class="to-light" title={t("theme.light")}>
+						<Icon name="light_mode" size={22} />
+						<span class="visually-hidden">{t("theme.light")}</span>
+					</span>
+				</button>
 				<SettingsMenu />
 			</header>
 			<main class="home-main">
@@ -22,7 +37,7 @@ export function Home() {
 				</h1>
 				<SearchBox size="large" query="" />
 			</main>
-			<Footer />
+			<Footer home />
 		</div>
 	);
 }

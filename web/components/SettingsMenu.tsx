@@ -15,7 +15,7 @@ const LANGUAGES = [
 	["en", "English"],
 ] as const;
 
-/** Appearance and language, one popover behind a tune icon. */
+/** Appearance and language, one popover behind a settings icon. */
 export function SettingsMenu() {
 	const t = useT();
 	const theme = useStore(prefs, (state) => state.theme);
@@ -34,7 +34,7 @@ export function SettingsMenu() {
 					aria-expanded={open}
 					onClick={toggle}
 				>
-					<Icon name="tune" />
+					<Icon name="settings" size={22} />
 				</button>
 			)}
 		>

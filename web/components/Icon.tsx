@@ -16,3 +16,8 @@ export function Icon({ name, size = 24, className }: IconProps) {
 		</svg>
 	);
 }
+
+/** Four-point glints shared by the AI controls and answer headings. */
+export function AiIcon() {
+	return <span class="ai-icon" aria-hidden="true" />;
+}

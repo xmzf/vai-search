@@ -8,8 +8,8 @@
 
 ## 界面与体验
 
-- **谷歌式布局**：首页只有标志和一条胶囊搜索框（加上页眉的“关于”“设置”和一行页脚），没有任何装饰；结果页是紧凑的页头（标志 + 搜索框 + 设置）、标签页（AI 模式 / 全部 / 网页 / 资讯 / 图片 / 视频 / 学术 / 代码）、可展开的“工具与筛选”条，以及左对齐的结果列和右侧知识面板。
-- **AI 概览与 AI 模式**：`全部` 页在结果上方按需出现一张可折叠的 AI 概览卡（流式写入、内嵌 [n] 引用编号、下方来源卡片）；`AI 模式` 是流式的完整分节回答、要点后来源胶囊、右侧「引用」面板和底部追问框。判官（Clef）决定“有没有必要出概览”，**正文由单独的 OpenAI 兼容语言模型（Lunora `deepseek-v4.1-flash`）生成**，并按用户所选的**界面语言**（中文/English）回答；回答支持 Markdown 与代码块渲染；同一问题的答案存 KV，其他用户直接复用，不再调用模型。
+- **搜索与筛选** 首页可直接切换 AI 模式，或选择图片、视频、资讯、学术和代码搜索。结果页可在「筛选」中一次应用时间、排序和多项来源设置。点击图片打开预览，用左右方向键切换，按 Esc 关闭。
+- **AI 概览与 AI 模式**：`全部` 页在结果上方按需出现一张可折叠的 AI 概览卡（流式写入、内嵌 [n] 引用编号、可展开的来源列表）；`AI 模式` 是流式的完整分节回答、要点后来源胶囊、右侧「引用」面板和底部追问框。复制回答时会附上引用网址。判官（Clef）决定“有没有必要出概览”，**正文由单独的 OpenAI 兼容语言模型（Lunora `deepseek-v4.1-flash`）生成**，并按用户所选的**界面语言**（中文/English）回答；回答支持 Markdown 与代码块渲染；同一问题的答案存 KV，其他用户直接复用，不再调用模型。
 - **SEO / GEO**：首页与「关于」页由 Worker 注入各自的 title、description、canonical、Open Graph 与 JSON-LD（`src/seo.ts`、`web/seo.ts`），搜索结果等 SPA 回退页保持 `noindex`；提供 `sitemap.xml`、`llms.txt` 并在 robots 里声明站点地图。
 - **Material Design 3**：整套颜色令牌由 `scripts/tokens.mjs` 从一个种子色（`#5b5ce2`）生成（TONAL_SPOT 方案，浅色与深色两套）；形状、层级、字体比例、状态层与动效都是 MD3 的写法。图标来自 Material Symbols，打包成内联路径，没有图标字体。
 - **中英双语**：默认跟随浏览器语言（中文→简体中文，其余→English），设置里可随时切换；深色 / 浅色 / 跟随系统同样在设置里切换，只保存在本机。
@@ -206,9 +206,9 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 
 - **颜色**：`scripts/tokens.mjs` 在 CIELAB 里生成色调调色板（亮度即 L*；色度按 Material 自身调色板校准的 HCT→CIELAB 比率换算，再二分回缩到 sRGB 色域内），套用 TONAL_SPOT（主色、次色、第三色偏移 60°、近中性表面、标准红色误差色），品牌主色/次色比默认更鲜艳一些。输出 `web/styles/tokens.css`：亮色在 `:root`，暗色在 `prefers-color-scheme: dark` 与 `data-theme="dark"` 两个块里，并包含状态层颜色和搜索框的焦点环颜色。
 - **字体**：只有系统字体栈（Windows 的 Segoe UI / Microsoft YaHei UI，macOS 的 PingFang，Android 的默认中文），不请求任何外部字体。
-- **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 33 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
+- **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 37 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
 - **标志**：V 取自提供的图形，裁去留白后存为 `public/v-mark.png`（透明 PNG），直接嵌在字标里当作 “vAI” 的 v，不再有单独的图标；`public/favicon.png`、`apple-touch-icon.png`、`icon-192.png`、`icon-512.png` 都由同一张图生成。
-- **首页**：纯色背景，居中的大字标和一条 56px 高的搜索框，聚焦时只有边框颜色加深、阴影略重；输入框本身不带描边，也不用会盖住边缘的放大镜图标。
+- **首页** 居中的字标下是 64px 高的搜索框，窄屏下为 56px。页底的湖景插画随主题切换，浅色使用 `public/sunrise.webp`，深色使用 `public/moonrise.webp`。
 - **响应头**：`scripts/headers.mjs` 生成 `public/_headers`，其中 Content-Security-Policy 只放行一段内联脚本——`index.html` 里首帧前应用已保存主题的那一行——用它的 SHA-256 哈希放行，哈希由脚本从 `index.html` 现算，两者不会漂移。Worker 为所有动态响应再加 `nosniff`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy`、`COOP`。
 - **无障碍**：语义化地标与标签、搜索框 combobox + listbox 键盘导航（↑/↓/Enter/Esc）、`/` 聚焦搜索框、可见焦点环、`prefers-reduced-motion` 下关闭动画。
 

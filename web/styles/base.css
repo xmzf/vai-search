@@ -47,9 +47,10 @@
 	--type-label-small: 500 11px/16px var(--font-sans);
 
 	/* Layout */
+	--field-surface: light-dark(var(--md-sys-color-surface-container-lowest), var(--md-sys-color-surface-container-high));
 	--page-width: 1464px;
 	--gutter: 24px;
-	--topbar-height: 64px;
+	--topbar-height: 84px;
 }
 
 *,

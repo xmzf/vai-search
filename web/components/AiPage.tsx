@@ -3,7 +3,7 @@ import type { TargetedInputEvent } from "preact";
 import { AiFavicon, AiSourceChip, AiText } from "./AiParts.tsx";
 import { FilterBar } from "./FilterBar.tsx";
 import { Footer } from "./Footer.tsx";
-import { Icon } from "./Icon.tsx";
+import { AiIcon, Icon } from "./Icon.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
 import { Wordmark } from "./Wordmark.tsx";
@@ -65,12 +65,17 @@ export function AiPage({ params }: { params: SearchParams }) {
 	const [followUps, setFollowUps] = useState<FollowUp[]>([]);
 	const [followText, setFollowText] = useState("");
 	const [submitting, setSubmitting] = useState(false);
-	const controllers = useRef<AbortController[]>([]);
+	const activeRequest = useRef<AbortController | null>(null);
 	const nextId = useRef(1);
+	const newestTurn = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (followUps.length > 0) newestTurn.current?.scrollIntoView({ block: "start" });
+	}, [followUps.length]);
 
 	useEffect(
 		() => () => {
-			for (const controller of controllers.current) controller.abort();
+			activeRequest.current?.abort();
 		},
 		[],
 	);
@@ -90,7 +95,7 @@ export function AiPage({ params }: { params: SearchParams }) {
 		const turnParams: SearchParams = { ...params, q: question, page: 1 };
 		const id = nextId.current++;
 		const controller = new AbortController();
-		controllers.current.push(controller);
+		activeRequest.current = controller;
 		setFollowText("");
 		setSubmitting(true);
 		setFollowUps((previous) => [...previous, { id, question, state: startState(turnParams) }]);
@@ -110,7 +115,9 @@ export function AiPage({ params }: { params: SearchParams }) {
 				if (controller.signal.aborted) return;
 				setFollowUps((previous) => previous.map((turn) => (turn.id === id ? { ...turn, state: failedState(turn.state, failureOf(error)) } : turn)));
 			})
-			.finally(() => setSubmitting(false));
+			.finally(() => {
+				if (!controller.signal.aborted) setSubmitting(false);
+			});
 	};
 
 	return (
@@ -130,36 +137,37 @@ export function AiPage({ params }: { params: SearchParams }) {
 			<div class="results results-ai">
 				<main class="results-main">
 					<Turn question={params.q} state={state} initial onRetry={() => setAttempt((count) => count + 1)} resultsHref={resultsHref} />
-					{followUps.map((turn) => (
-						<div class="ai-turn" key={turn.id}>
-							<Turn question={turn.question} state={turn.state} resultsHref={resultsHref} />
+					{followUps.map((turn, index) => (
+						<div class="ai-turn" key={turn.id} ref={index === followUps.length - 1 ? newestTurn : undefined}>
+							<Turn question={turn.question} state={turn.state} resultsHref={searchHref({ q: turn.question, window: params.window })} />
 						</div>
 					))}
 					{canFollowUp && (
-						<form class="ai-followup" onSubmit={askFollowUp}>
-							<input
-								class="ai-followup-input"
-								type="text"
-								inputmode="text"
-								enterkeyhint="send"
-								autocomplete="off"
-								maxLength={300}
-								placeholder={t("ai.followup.placeholder")}
-								aria-label={t("ai.followup.label")}
-								value={followText}
-								disabled={submitting}
-								onInput={(event: TargetedInputEvent<HTMLInputElement>) => setFollowText(event.currentTarget.value)}
-							/>
-							<button
-								type="submit"
-								class="ai-followup-send"
-								aria-label={t("ai.followup.send")}
-								title={t("ai.followup.send")}
-								disabled={submitting || followText.trim() === ""}
-							>
-								<Icon name="arrow_outward" size={20} />
-							</button>
-						</form>
+						<div class="ai-composer">
+							<form class="ai-followup" onSubmit={askFollowUp}>
+								<input
+									class="ai-followup-input"
+									type="text"
+									inputmode="text"
+									enterkeyhint="send"
+									autocomplete="off"
+									maxLength={300}
+									placeholder={t("ai.followup.placeholder")}
+									aria-label={t("ai.followup.label")}
+									value={followText}
+									onInput={(event: TargetedInputEvent<HTMLInputElement>) => setFollowText(event.currentTarget.value)}
+								/>
+								<button
+									type="submit"
+									class="ai-followup-send"
+									aria-label={t("ai.followup.send")}
+									title={t("ai.followup.send")}
+									disabled={submitting || followText.trim() === ""}
+								>
+									<Icon name="arrow_upward" size={22} />
+								</button>
+							</form>
+						</div>
 					)}
 				</main>
 				{citations.length > 0 && (
@@ -236,7 +244,11 @@ function Turn({ question, state, initial = false, onRetry, resultsHref }: TurnPr
 				</div>
 			) : shown ? (
 				<article class="ai-answer" aria-live="polite" aria-busy={streaming || undefined}>
-					{shown.heading && <h1 class="ai-answer-heading">{shown.heading}</h1>}
+					<header class="ai-answer-header">
+						<AiIcon />
+						<h1 class="ai-answer-heading">{shown.heading || t("tab.ai")}</h1>
+						{answer && <CopyAnswer answer={answer} />}
+					</header>
 					<p class="ai-answer-summary">
 						<AiText text={shown.summary} sources={shown.sources} />
 						{streaming && shown.sections.length === 0 && <span class="ai-stream-caret" aria-hidden="true" />}
@@ -274,7 +286,7 @@ function Turn({ question, state, initial = false, onRetry, resultsHref }: TurnPr
 				</article>
 			) : reason === "insufficient" ? (
 				<div class="empty" role="status">
-					<Icon name="brightness_auto" size={40} />
+					<AiIcon />
 					<h2 class="empty-title">{t("ai.insufficient")}</h2>
 					<p class="empty-text">{t("ai.insufficient.hint")}</p>
 					<a {...follow(resultsHref)} class="button button-filled">
@@ -283,7 +295,7 @@ function Turn({ question, state, initial = false, onRetry, resultsHref }: TurnPr
 				</div>
 			) : reason === "limited" ? (
 				<div class="empty" role="status">
-					<Icon name="brightness_auto" size={40} />
+					<AiIcon />
 					<h2 class="empty-title">{t("ai.limited")}</h2>
 					<p class="empty-text">{t("ai.limited.hint")}</p>
 					<a {...follow(resultsHref)} class="button button-filled">
@@ -310,7 +322,7 @@ function Turn({ question, state, initial = false, onRetry, resultsHref }: TurnPr
 			) : (
 				<div class="ai-loading" role="status" aria-live="polite">
 					<span class="ai-loading-icon">
-						<Icon name="brightness_auto" size={26} />
+						<AiIcon />
 					</span>
 					<div class="ai-loading-copy">
 						<p class="ai-loading-title">{t("ai.thinking")}</p>
@@ -319,5 +331,42 @@ function Turn({ question, state, initial = false, onRetry, resultsHref }: TurnPr
 				</div>
 			)}
 		</>
+	);
+}
+
+/** Retain Markdown and give each citation a URL when leaving the search page. */
+function CopyAnswer({ answer }: { answer: AiAnswer }) {
+	const t = useT();
+	const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
+	useEffect(() => {
+		if (status === "idle") return;
+		const timer = window.setTimeout(() => setStatus("idle"), 2500);
+		return () => window.clearTimeout(timer);
+	}, [status]);
+
+	const copy = async () => {
+		const sections = answer.sections.map((section) => {
+			const points = section.bullets.map(({ text, cites }) => {
+				const refs = cites.map((n) => `[${n}]`).join("");
+				return `- ${text} ${refs}`.trimEnd();
+			});
+			return [section.heading, ...points].join("\n");
+		});
+		const sources = answer.sources.map(({ n, title, url }) => `[${n}] ${title} ${url}`).join("\n");
+		try {
+			await navigator.clipboard.writeText([answer.heading, answer.summary, ...sections, sources].filter(Boolean).join("\n\n"));
+			setStatus("copied");
+		} catch {
+			setStatus("failed");
+		}
+	};
+
+	return (
+		<div class="ai-copy">
+			<button type="button" class="icon-button" onClick={copy} aria-label={t("ai.copy")} title={t("ai.copy")}>
+				<Icon name={status === "copied" ? "check" : "content_copy"} size={19} />
+			</button>
+			<span role="status">{status !== "idle" && t(status === "copied" ? "ai.copied" : "ai.copyFailed")}</span>
+		</div>
 	);
 }
