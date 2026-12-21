@@ -46,13 +46,13 @@ export default defineConfig({
 			// The environment variables are local-development overrides only;
 			// deployed values remain the defaults here.
 			JEV_PROVIDERS: bindings.text(process.env.JEV_PROVIDERS ?? "clef,clef-flash"),
-			// Optional language model for AI answers (OpenAI-compatible chat
-			// completions). The endpoint and model name are text bindings; the key
-			// is a secret so it never lives in the bundle or the repo. Until the
-			// operator supplies a model, a placeholder secret keeps deploys simple.
+			// The separate language model for AI answers: an OpenAI-compatible
+			// endpoint (Lunora; deepseek-v4.1-flash). The key is a secret in
+			// .dev.vars; the environment variables let local development point at a
+			// stand-in without touching the deployed defaults.
 			SUMMARY_API_KEY: bindings.secret(),
-			SUMMARY_BASE_URL: bindings.text(process.env.SUMMARY_BASE_URL ?? ""),
-			SUMMARY_MODEL: bindings.text(process.env.SUMMARY_MODEL ?? ""),
+			SUMMARY_BASE_URL: bindings.text(process.env.SUMMARY_BASE_URL ?? "https://api.uselunora.com/v1"),
+			SUMMARY_MODEL: bindings.text(process.env.SUMMARY_MODEL ?? "deepseek-v4.1-flash"),
 			TYPESAFE_API_KEY: bindings.secret(),
 			TYPESAFE_BASE_URL: bindings.text(process.env.TYPESAFE_BASE_URL ?? ""),
 			TYPESAFE_MODEL: bindings.text(process.env.TYPESAFE_MODEL ?? ""),
@@ -63,6 +63,11 @@ export default defineConfig({
 			SEARCH_RATE_LIMIT: bindings.rateLimit({
 				namespace: "2026122001",
 				simple: { limit: 10, period: 60 },
+			}),
+			// AI-tab searches are stricter: each one may reach the language model.
+			AI_RATE_LIMIT: bindings.rateLimit({
+				namespace: "2026122101",
+				simple: { limit: 8, period: 60 },
 			}),
 		},
 	},

@@ -10,7 +10,7 @@
 import { EMPTY_PLACEMENT, place, type Placement } from "../../src/search/stable-order.ts";
 import { clusterInOrder, compareItems, OFF_TOPIC, type RankedItem, type SortMode } from "../../src/search/rank.ts";
 import { mergeItems } from "../../src/search/merge.ts";
-import type { AiAnswer } from "../../src/ai/answer.ts";
+import type { AiAnswer, PartialAnswer } from "../../src/ai/answer.ts";
 import type { SearchEvent } from "../../src/pipeline.ts";
 import type { Infobox } from "../../src/search/searxng.ts";
 import type { SourceId } from "../../src/search/sources.ts";
@@ -31,7 +31,7 @@ export type Failure = { kind: "rate" | "server" | "network"; message: string };
 export interface AiState {
 	mode: "overview" | "full";
 	answer?: AiAnswer;
-	reason?: "insufficient" | "failed";
+	reason?: "insufficient" | "failed" | "limited";
 }
 
 export interface SearchState {
@@ -53,6 +53,8 @@ export interface SearchState {
 	/** Sources this deployment cannot reach. */
 	unavailable: SourceId[];
 	ai?: AiState;
+	/** The latest snapshot while an answer is still streaming. */
+	aiPartial?: { mode: "overview" | "full"; answer: PartialAnswer };
 	totalMs: number;
 }
 
@@ -121,9 +123,12 @@ export function reduce(state: SearchState, event: SearchEvent): SearchState {
 			};
 		case "done":
 			return { ...state, status: "done", totalMs: event.totalMs };
+		case "ai_partial":
+			return { ...state, aiPartial: { mode: event.mode, answer: event.answer } };
 		case "ai":
 			return {
 				...state,
+				aiPartial: undefined,
 				ai: { mode: event.mode, ...(event.answer ? { answer: event.answer } : {}), ...(event.reason ? { reason: event.reason } : {}) },
 			};
 		default:

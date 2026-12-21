@@ -98,8 +98,13 @@ const M = {
 	"ai.insufficient.hint": { "zh-CN": "可以换个说法，或者先看看普通搜索结果。", en: "Try other words, or look at the regular results first." },
 	"ai.failed": { "zh-CN": "AI 回答暂时不可用", en: "The AI answer is unavailable right now" },
 	"ai.failed.hint": { "zh-CN": "请稍后重试，或者查看普通搜索结果。", en: "Try again in a moment, or look at the regular results." },
+	"ai.limited": { "zh-CN": "今日 AI 生成次数已达上限", en: "Today's AI generation limit is reached" },
+	"ai.limited.hint": { "zh-CN": "请明天再试，或者先看看普通搜索结果。", en: "Try again tomorrow, or look at the regular results." },
 	"ai.disclaimer": { "zh-CN": "AI 生成的回答可能不准确，请核对引用来源。", en: "AI-written answers can be wrong. Check the cited sources." },
 	"ai.viewResults": { "zh-CN": "查看全部结果", en: "View all results" },
+	"ai.followup.placeholder": { "zh-CN": "继续追问…", en: "Ask a follow-up…" },
+	"ai.followup.label": { "zh-CN": "追问", en: "Follow-up question" },
+	"ai.followup.send": { "zh-CN": "发送", en: "Send" },
 
 	"settings.open": { "zh-CN": "设置", en: "Settings" },
 	"settings.appearance": { "zh-CN": "外观", en: "Appearance" },

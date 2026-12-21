@@ -4,17 +4,21 @@ import { AiFavicon, AiSourceCard, AiText } from "./AiParts.tsx";
 import { useT } from "../prefs.ts";
 import type { SearchState } from "../search/session.ts";
 import type { SearchParams } from "../router.ts";
-import type { AiAnswer } from "../../src/ai/answer.ts";
+import type { AiAnswer, PartialAnswer } from "../../src/ai/answer.ts";
 
 /**
  * The AI overview at the top of the "all" tab: it appears when the judge said
- * one would help and the model produced one; long summaries fold behind
- * "Show more". The sources sit right under the card as clickable site cards.
+ * one would help and the model produced one; it streams in as it is written and
+ * folds behind "Show more" when long. Sources sit under the card as site cards.
  */
 export function AiOverview({ state, params }: { state: SearchState; params: SearchParams }) {
 	if (params.vertical !== "all" || state.failure) return null;
-	const answer = state.ai?.mode === "overview" ? state.ai.answer : undefined;
-	if (answer) return <OverviewCard key={answer.generatedAt} answer={answer} />;
+	const finalAnswer = state.ai?.mode === "overview" ? state.ai.answer : undefined;
+	if (finalAnswer) return <OverviewCard key={finalAnswer.generatedAt} answer={finalAnswer} />;
+	const partial = state.aiPartial?.mode === "overview" ? state.aiPartial.answer : undefined;
+	if (partial && (partial.heading !== "" || partial.summary !== "")) {
+		return <OverviewCard answer={partial} streaming />;
+	}
 	// The judge said an overview is coming (or it is being written after the results).
 	const waiting = Boolean(state.intent?.overview && !state.ai && !state.ended);
 	return waiting ? <OverviewSkeleton /> : null;
@@ -37,18 +41,20 @@ function OverviewSkeleton() {
 	);
 }
 
-function OverviewCard({ answer }: { answer: AiAnswer }) {
+function OverviewCard({ answer, streaming = false }: { answer: AiAnswer | PartialAnswer; streaming?: boolean }) {
 	const t = useT();
 	const [expanded, setExpanded] = useState(false);
 	const [overflowing, setOverflowing] = useState(false);
 	const [allSources, setAllSources] = useState(false);
 	const text = useRef<HTMLParagraphElement>(null);
 
+	const resetKey = streaming ? null : answer.summary;
 	useLayoutEffect(() => {
+		if (streaming) return;
 		setExpanded(false);
 		setAllSources(false);
 		setOverflowing(false);
-	}, [answer.summary]);
+	}, [resetKey, streaming]);
 
 	useEffect(() => {
 		const element = text.current;
@@ -63,7 +69,7 @@ function OverviewCard({ answer }: { answer: AiAnswer }) {
 	const shown = allSources ? answer.sources : answer.sources.slice(0, 3);
 
 	return (
-		<section class="ai-overview" aria-label={t("ai.badge")}>
+		<section class="ai-overview" aria-label={t("ai.badge")} aria-busy={streaming || undefined}>
 			<div class="ai-overview-card">
 				<div class="ai-overview-kicker">
 					<Icon name="brightness_auto" size={16} />
@@ -72,6 +78,7 @@ function OverviewCard({ answer }: { answer: AiAnswer }) {
 				{answer.heading && <h2 class="ai-overview-heading">{answer.heading}</h2>}
 				<p ref={text} class={`ai-overview-text${expanded ? " is-expanded" : ""}`}>
 					<AiText text={answer.summary} sources={answer.sources} />
+					{streaming && <span class="ai-stream-caret" aria-hidden="true" />}
 				</p>
 				{overflowing && (
 					<button type="button" class="text-button ai-overview-toggle" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>

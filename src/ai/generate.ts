@@ -6,9 +6,12 @@
  * (`SUMMARY_API_KEY`, `SUMMARY_BASE_URL`, `SUMMARY_MODEL`). Until those are
  * set the AI features stay off: the decision model (Clef) only makes decisions,
  * it never writes answer prose.
+ *
+ * Generation is always streamed (`stream: true`, SSE). Reasoning deltas some
+ * models emit (`reasoning_content`) are ignored; only answer text is yielded.
  */
 import type { AiMode } from "./answer.ts";
-import { buildMessages, type ChatMessage, type PromptSource } from "./prompt.ts";
+import { buildMessages, type ChatMessage, type PromptHistory, type PromptSource } from "./prompt.ts";
 
 export interface SummaryConfig {
 	provider: "openai";
@@ -63,31 +66,109 @@ export interface SummaryPrompt {
 	query: string;
 	language: string;
 	sources: readonly PromptSource[];
+	history?: readonly PromptHistory[];
 }
 
-export interface GeneratedSummary {
-	text: string;
-	model: string;
+function deltaText(value: unknown): string {
+	if (typeof value === "string") return value;
+	if (Array.isArray(value)) {
+		return value
+			.map((part) => (typeof part === "string" ? part : typeof (part as { text?: unknown })?.text === "string" ? (part as { text: string }).text : ""))
+			.join("");
+	}
+	return "";
 }
 
-/** Asks the configured model for one JSON draft. */
-export async function generateSummary(config: SummaryConfig, mode: AiMode, prompt: SummaryPrompt, signal?: AbortSignal): Promise<GeneratedSummary> {
-	const messages = buildMessages(mode, prompt.query, prompt.language, prompt.sources);
+/** Streams the JSON draft from the configured model, one text delta at a time. */
+export async function* streamSummary(
+	config: SummaryConfig,
+	mode: AiMode,
+	prompt: SummaryPrompt,
+	signal?: AbortSignal,
+): AsyncGenerator<string> {
+	const messages = buildMessages(mode, prompt.query, prompt.language, prompt.sources, prompt.history ?? []);
 	const maxTokens = mode === "full" ? 1200 : 500;
 
 	const response = await fetch(`${config.baseUrl}/chat/completions`, {
 		method: "POST",
 		headers: { "content-type": "application/json", authorization: `Bearer ${config.apiKey}` },
-		body: JSON.stringify({ model: config.model, messages, temperature: 0.2, max_tokens: maxTokens }),
+		body: JSON.stringify({
+			model: config.model,
+			messages,
+			temperature: 0.2,
+			max_tokens: maxTokens,
+			stream: true,
+			// DeepSeek v4.1 flash decides how much to think unless told; answers here are short JSON, so switch it off.
+			...(config.model.startsWith("deepseek-v4.1-flash") ? { thinking: { type: "disabled" } } : {}),
+		}),
 		signal,
 	});
-	if (!response.ok) {
+	if (!response.ok || !response.body) {
 		await response.body?.cancel().catch(() => undefined);
 		throw new Error(`summary provider HTTP ${response.status}`);
 	}
-	const text = textOf(await response.json());
-	if (text.trim() === "") throw new Error("summary provider returned an empty reply");
-	return { text, model: config.model };
+
+	const contentType = response.headers.get("content-type") ?? "";
+	if (!contentType.includes("text/event-stream")) {
+		// Some gateways ignore `stream` and answer with one JSON object.
+		const whole = textOf(await response.json());
+		if (whole.trim() === "") throw new Error("summary provider returned an empty reply");
+		yield whole;
+		return;
+	}
+
+	const reader = response.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+	let yielded = false;
+
+	const parseLine = (line: string): string => {
+		const trimmed = line.trim();
+		if (trimmed === "" || trimmed.startsWith(":") || !trimmed.startsWith("data:")) return "";
+		const payload = trimmed.slice(5).trim();
+		if (payload === "" || payload === "[DONE]") return "";
+		try {
+			const json = JSON.parse(payload) as {
+				choices?: { delta?: { content?: unknown }; message?: { content?: unknown } }[];
+			};
+			const choice = json.choices?.[0];
+			return deltaText(choice?.delta?.content ?? choice?.message?.content);
+		} catch {
+			// A partial or non-JSON keep-alive line is skipped.
+			return "";
+		}
+	};
+
+	try {
+		for (;;) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			buffer += decoder.decode(value, { stream: true });
+			let newline = buffer.indexOf("\n");
+			while (newline !== -1) {
+				const line = buffer.slice(0, newline).replace(/\r$/, "");
+				buffer = buffer.slice(newline + 1);
+				newline = buffer.indexOf("\n");
+				const piece = parseLine(line);
+				if (piece !== "") {
+					yielded = true;
+					yield piece;
+				}
+			}
+		}
+		buffer += decoder.decode();
+		if (buffer.trim() !== "") {
+			const piece = parseLine(buffer);
+			if (piece !== "") {
+				yielded = true;
+				yield piece;
+			}
+		}
+	} finally {
+		await reader.cancel().catch(() => undefined);
+	}
+
+	if (!yielded) throw new Error("summary provider returned an empty reply");
 }
 
 export type { ChatMessage };

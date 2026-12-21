@@ -7,7 +7,10 @@ export interface SearchBody {
 	w?: string;
 	s?: string[];
 	p?: number;
+	/** Interface language: the AI writes its answer in this language. */
 	lang?: string;
+	/** Earlier turns of an AI conversation, oldest first. */
+	history?: { q: string; a: string }[];
 }
 
 /** The request was refused before any result; `status` is the HTTP status. */

@@ -45,3 +45,25 @@ test("fields with the wrong shape are dropped rather than trusted", () => {
 	assert.deepEqual(validateSearchRequest({ q: "a", s: ["nope"] }), { q: "a" });
 	assert.throws(() => validateSearchRequest({ q: "a", m: "" }), /m must be/);
 });
+
+test("follow-up history is bounded and cleaned", () => {
+	assert.deepEqual(validateSearchRequest({ q: "and then?", history: [{ q: " first ", a: " first answer " }, { q: "", a: "x" }, { q: "q", a: 7 }] }), {
+		q: "and then?",
+		history: [{ q: "first", a: "first answer" }],
+	});
+	assert.throws(() => validateSearchRequest({ q: "a", history: "nope" }), /history must be/);
+	assert.throws(() => validateSearchRequest({ q: "a", history: Array(41).fill({ q: "q", a: "a" }) }), /history must contain/);
+});
+
+test("follow-up history is kept within the 100k context budget, newest first", () => {
+	const big = { q: "q", a: "x".repeat(20_000) };
+	const result = validateSearchRequest({ q: "now", history: Array(6).fill(big) });
+	// Each turn costs 20,001 characters; four fit under 100,000, the older two are dropped.
+	assert.equal(result.history?.length, 4);
+	const small = Array.from({ length: 5 }, (_, i) => ({ q: `q${i}`, a: `a${i}` }));
+	const ordered = validateSearchRequest({ q: "now", history: small });
+	assert.deepEqual(
+		ordered.history?.map((turn) => turn.q),
+		["q0", "q1", "q2", "q3", "q4"],
+	);
+});

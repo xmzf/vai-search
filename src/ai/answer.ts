@@ -21,7 +21,7 @@
 import { OFF_TOPIC, canonicalUrl, compareItems, type RankedItem } from "../search/rank.ts";
 import { hostOf, truncate } from "../search/text.ts";
 
-export const AI_PROMPT_VERSION = "v2";
+export const AI_PROMPT_VERSION = "v7";
 export const AI_ANSWER_VERSION = 1;
 
 export type AiMode = "overview" | "full";
@@ -58,6 +58,14 @@ export interface AiAnswer {
 	model: string;
 	generatedAt: number;
 	cached?: boolean;
+}
+
+/** What a half-streamed answer looks like on the way to `AiAnswer`. */
+export interface PartialAnswer {
+	heading: string;
+	summary: string;
+	sections: AiSection[];
+	sources: AiSource[];
 }
 
 /** A draft after cleanup: only sources that exist in `1..maxSources` remain. */
@@ -174,15 +182,7 @@ export function buildAnswer(
 	for (const n of [...used].sort((a, b) => a - b)) {
 		const item = items[n - 1];
 		if (!item) continue;
-		const host = hostOf(item.url);
-		sources.push({
-			n,
-			title: truncate(item.title || host || "source", 160),
-			url: item.url,
-			host,
-			site: item.publisher || host || "source",
-			icon: item.icon ?? null,
-		});
+		sources.push(sourceOf(item, n));
 	}
 	if (sources.length === 0) return null;
 
@@ -197,6 +197,24 @@ export function buildAnswer(
 		model,
 		generatedAt: now,
 	};
+}
+
+/** One grounding row as a numbered source. */
+export function sourceOf(item: RankedItem, n: number): AiSource {
+	const host = hostOf(item.url);
+	return {
+		n,
+		title: truncate(item.title || host || "source", 160),
+		url: item.url,
+		host,
+		site: item.publisher || host || "source",
+		icon: item.icon ?? null,
+	};
+}
+
+/** Every grounding row by number, used for live partial answers. */
+export function allSources(items: readonly RankedItem[]): AiSource[] {
+	return items.map((item, index) => sourceOf(item, index + 1));
 }
 
 const TEXT_KINDS = new Set(["web", "news", "paper", "code", "reference", "discussion"]);

@@ -1471,12 +1471,96 @@
 	width: 66%;
 }
 
+.ai-stream-caret {
+	display: inline-block;
+	width: 7px;
+	height: 1.05em;
+	margin-left: 2px;
+	border-radius: 1px;
+	background: var(--md-sys-color-primary);
+	vertical-align: -0.15em;
+	animation: pulse 1s ease-in-out infinite;
+}
+
 /* AI tab page */
 
 .ai-question {
 	display: flex;
 	justify-content: flex-end;
 	margin: 4px 0 24px;
+}
+
+.ai-turn {
+	margin-top: 40px;
+	padding-top: 28px;
+	border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.ai-turn .empty {
+	padding: 40px 16px;
+}
+
+.ai-followup {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: 56px;
+	margin-top: 28px;
+	padding: 6px 6px 6px 20px;
+	border: 1px solid var(--md-sys-color-outline-variant);
+	border-radius: var(--shape-full);
+	background: var(--md-sys-color-surface-container-lowest);
+	box-shadow: 0 1px 2px rgba(16, 24, 64, 0.06), 0 10px 28px -14px rgba(16, 24, 64, 0.2);
+	transition: border-color var(--duration-short) var(--easing-standard), box-shadow var(--duration-short) var(--easing-standard);
+}
+
+.ai-followup:focus-within {
+	border-color: var(--md-sys-color-outline);
+	box-shadow: 0 1px 2px rgba(16, 24, 64, 0.08), 0 12px 32px -12px rgba(16, 24, 64, 0.3);
+}
+
+.ai-followup-input {
+	flex: 1;
+	min-width: 0;
+	width: 0;
+	height: 100%;
+	font: var(--type-body-large);
+	color: var(--md-sys-color-on-surface);
+	-webkit-appearance: none;
+	appearance: none;
+	border-radius: 0;
+}
+
+.ai-followup-input::placeholder {
+	color: var(--md-sys-color-on-surface-variant);
+	opacity: 1;
+}
+
+.ai-followup-input:focus-visible {
+	outline: none;
+}
+
+.ai-followup-send {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 42px;
+	height: 42px;
+	border-radius: var(--shape-full);
+	background: var(--md-sys-color-primary);
+	color: var(--md-sys-color-on-primary);
+	transition: opacity var(--duration-short) var(--easing-standard), background-color var(--duration-short) var(--easing-standard);
+}
+
+.ai-followup-send:hover {
+	box-shadow: inset 0 0 0 999px rgba(255, 255, 255, 0.08);
+}
+
+.ai-followup-send:disabled {
+	opacity: 0.4;
+	cursor: default;
+	box-shadow: none;
 }
 
 .ai-question-bubble {

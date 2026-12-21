@@ -5,14 +5,14 @@ import { createAiService } from "../ai/service.ts";
 import { configuredModels, guarded, selectModel } from "../judge/judge.ts";
 import { judgeConfig } from "../judge/config.ts";
 import { askStream, type SearchEvent, type SearchInput } from "../pipeline.ts";
-import { kvLaneCache, laneCache } from "../search/cache.ts";
+import { kvLaneCache, laneCache, hashKey } from "../search/cache.ts";
 import { SOURCES, sourceAvailable } from "../search/sources.ts";
 import { queryLanguage } from "../search/language.ts";
 import { clientIp, json, languageTag, requestSite, searxngConfig } from "./http.ts";
 import { ValidationError, validateSearchRequest } from "./validate.ts";
 
-/** Overall deadline; engines and the answer model share it. */
-const REQUEST_TIMEOUT_MS = 45_000;
+/** Overall deadline; engines and the streamed answer model share it. */
+const REQUEST_TIMEOUT_MS = 60_000;
 const RETRY_AFTER_SECONDS = 30;
 
 export async function handleSearch(request: Request): Promise<Response> {
@@ -29,6 +29,7 @@ export async function handleSearch(request: Request): Promise<Response> {
 		return json(400, { error: "bad_request", message });
 	}
 
+	const aiMode = body.vertical === "ai";
 	const address = clientIp(request);
 	const { success } = await env.SEARCH_RATE_LIMIT.limit({ key: address });
 	if (!success) {
@@ -38,8 +39,19 @@ export async function handleSearch(request: Request): Promise<Response> {
 			{ "retry-after": String(RETRY_AFTER_SECONDS) },
 		);
 	}
+	// The AI tab is stricter: every uncached turn may reach the language model.
+	if (aiMode) {
+		const { success: aiAllowed } = await env.AI_RATE_LIMIT.limit({ key: address });
+		if (!aiAllowed) {
+			return json(
+				429,
+				{ error: "rate_limited", message: "Too many AI requests from this address. Try again in a minute." },
+				{ "retry-after": String(RETRY_AFTER_SECONDS) },
+			);
+		}
+	}
 
-	const aiMode = body.vertical === "ai";
+	const searchLanguage = queryLanguage(body.q).tag;
 	const input: SearchInput = {
 		request: body.q,
 		// The AI tab searches the open web through the judge, then answers from the hits.
@@ -47,7 +59,12 @@ export async function handleSearch(request: Request): Promise<Response> {
 		// `any` in the URL means "let the judge decide", not "force any time".
 		window: body.w && body.w !== "any" ? body.w : undefined,
 		sources: body.s,
-		language: languageTag(body.lang) ?? queryLanguage(body.q).tag,
+		language: searchLanguage,
+		// The interface language the user picked decides the answer language.
+		replyLanguage: languageTag(body.lang) ?? searchLanguage,
+		...(body.history && body.history.length > 0 ? { history: body.history } : {}),
+		// A stable, non-reversible client tag for the AI daily generation limit.
+		clientId: hashKey(address),
 		page: body.page,
 		safeSearch: body.safe,
 		...(aiMode ? { ai: true } : {}),

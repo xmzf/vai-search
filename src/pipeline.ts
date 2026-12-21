@@ -12,8 +12,9 @@
  */
 import { buildCandidates } from "./judge/candidates.ts";
 import type { Intent, Judge } from "./judge/judge.ts";
-import type { AiAnswer } from "./ai/answer.ts";
-import type { AiService } from "./ai/service.ts";
+import type { AiAnswer, PartialAnswer } from "./ai/answer.ts";
+import type { AiOutcome, AiService } from "./ai/service.ts";
+import type { PromptHistory } from "./ai/prompt.ts";
 import { laneCache, once, type LaneCache } from "./search/cache.ts";
 import { searchDirect } from "./search/direct.ts";
 import { freshnessScore, isStale, publication } from "./search/freshness.ts";
@@ -47,6 +48,12 @@ export interface SearchInput {
 	sources?: SourceId[];
 	/** Query language tag, e.g. `zh-CN`; `auto` lets engines decide. */
 	language?: string;
+	/** The interface language the AI answer must be written in. */
+	replyLanguage?: string;
+	/** Earlier AI turns for a follow-up question. */
+	history?: PromptHistory[];
+	/** Hashed client address for the AI daily generation limit. */
+	clientId?: string;
 	page?: number;
 	safeSearch?: 0 | 1 | 2;
 	/** The AI tab: answer the request in prose instead of a list of links. */
@@ -131,15 +138,22 @@ export interface DoneEvent {
 	totalMs: number;
 }
 
+/** One streaming snapshot of an answer that is still being written. */
+export interface AiPartialEvent {
+	type: "ai_partial";
+	mode: "overview" | "full";
+	answer: PartialAnswer;
+}
+
 /** An AI-written overview (after results on the "all" tab) or full answer (on the AI tab). */
 export interface AiEvent {
 	type: "ai";
 	mode: "overview" | "full";
 	answer?: AiAnswer;
-	reason?: "insufficient" | "failed";
+	reason?: "insufficient" | "failed" | "limited";
 }
 
-export type SearchEvent = IntentEvent | FoundEvent | LaneEvent | MetaEvent | DoneEvent | AiEvent;
+export type SearchEvent = IntentEvent | FoundEvent | LaneEvent | MetaEvent | DoneEvent | AiPartialEvent | AiEvent;
 
 /** Probability above which the judge's source choice counts. */
 const SOURCE_PROB_THRESHOLD = 0.6;
@@ -181,7 +195,12 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	const started = performance.now();
 	const now = deps.now ? deps.now() : new Date();
 	const request = input.request.trim();
-	const candidates = buildCandidates(request);
+	// A follow-up ("when was it founded?") has no subject of its own: retrieval
+	// runs on the previous question plus the follow-up, while the answer prompt
+	// still sees the follow-up alone and the conversation history.
+	const previous = input.history && input.history.length > 0 ? input.history[input.history.length - 1]!.q.trim() : "";
+	const retrievalRequest = previous !== "" ? `${previous} ${request}` : request;
+	const candidates = buildCandidates(retrievalRequest);
 	const language = input.language ?? "auto";
 	const page = Math.max(1, input.page ?? 1);
 	const safeSearch = input.safeSearch ?? 0;
@@ -191,7 +210,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	// A tab or an explicit source list already fixes the sources; only the open
 	// "all" tab asks the judge which ones to use.
 	const chooseSources = vertical === "all" && !(input.sources && input.sources.length > 0);
-	const intent = await deps.judge.inferIntent({ request, candidates, now, chooseSources }, signal);
+	const intent = await deps.judge.inferIntent({ request: retrievalRequest, candidates, now, chooseSources }, signal);
 	const window = input.window ?? intent.window.choice ?? DEFAULT_WINDOW;
 	const wantsOverview = Boolean(deps.ai && !input.ai && vertical === "all" && intent.overview >= OVERVIEW_THRESHOLD);
 
@@ -215,7 +234,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 
 	// 3. Per-source query: the judge's span of the user's own words, else the
 	//    intent's candidate pick, else the request as typed.
-	const spans = await deps.judge.selectSpans({ request, sources: chosen, timeRange: win.timeRange }, signal);
+	const spans = await deps.judge.selectSpans({ request: retrievalRequest, sources: chosen, timeRange: win.timeRange }, signal);
 	const queries: IntentEvent["queries"] = {};
 	const queryFrom: IntentEvent["queryFrom"] = {};
 	const intentQuery = candidates[intent.query.index];
@@ -223,10 +242,10 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	for (const source of chosen) {
 		const span = spans.queries[source];
 		const picked = sourceById(source).entityQuery ? entityQuery : intentQuery;
-		queries[source] = span ?? picked ?? request;
-		queryFrom[source] = span ? "judge" : picked && picked !== request ? "intent" : "request";
+		queries[source] = span ?? picked ?? retrievalRequest;
+		queryFrom[source] = span ? "judge" : picked && picked !== retrievalRequest ? "intent" : "request";
 	}
-	const queryFor = (source: SourceId): string => queries[source] ?? request;
+	const queryFor = (source: SourceId): string => queries[source] ?? retrievalRequest;
 
 	yield {
 		type: "intent",
@@ -351,7 +370,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 		if (items.length > 0) {
 			try {
 				const relevance = await deps.judge.rerank(
-					request,
+					retrievalRequest,
 					items.map((item) => ({
 						id: item.id,
 						source: item.source,
@@ -419,13 +438,23 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 		yield { ...meta, corrections: [...new Set(meta.corrections)].slice(0, 3), suggestions: [...new Set(meta.suggestions)].slice(0, 8), infobox: meta.infobox.slice(0, 1) };
 	}
 
-	const aiInput = { query: request, language, window, items: collected };
+	const aiInput = {
+		query: request,
+		language: input.replyLanguage ?? language,
+		window,
+		items: collected,
+		...(input.clientId ? { clientId: input.clientId } : {}),
+		...(input.history && input.history.length > 0 ? { history: input.history } : {}),
+	};
 	if (input.ai) {
-		// The AI tab: the written answer is the result, so it arrives before `done`.
-		let outcome: { answer?: AiAnswer; reason?: "insufficient" | "failed" } = { reason: "failed" };
+		// The AI tab: the written answer is the result, streamed before `done`.
+		let outcome: AiOutcome = { reason: "failed" };
 		if (deps.ai) {
 			try {
-				outcome = await deps.ai.full(aiInput, signal);
+				for await (const step of deps.ai.stream("full", aiInput, signal)) {
+					if (step.partial) yield { type: "ai_partial", mode: "full", answer: step.partial };
+					if (step.outcome) outcome = step.outcome;
+				}
 			} catch (error) {
 				if (signal?.aborted) throw error;
 				console.warn(`[ai] full answer failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -438,12 +467,15 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 
 	yield { type: "done", totalMs: Math.round(performance.now() - started) };
 
-	// The "all" tab: results are already on screen; an overview arrives after.
+	// The "all" tab: results are already on screen; an overview streams in after.
 	if (wantsOverview && deps.ai) {
 		try {
-			const outcome = await deps.ai.overview(aiInput, signal);
-			if (outcome.answer) yield { type: "ai", mode: "overview", answer: outcome.answer };
-			else yield { type: "ai", mode: "overview", reason: outcome.reason ?? "failed" };
+			let outcome: AiOutcome = { reason: "failed" };
+			for await (const step of deps.ai.stream("overview", aiInput, signal)) {
+				if (step.partial) yield { type: "ai_partial", mode: "overview", answer: step.partial };
+				if (step.outcome) outcome = step.outcome;
+			}
+			yield outcome.answer ? { type: "ai", mode: "overview", answer: outcome.answer } : { type: "ai", mode: "overview", reason: outcome.reason ?? "failed" };
 		} catch (error) {
 			if (signal?.aborted) return;
 			console.warn(`[ai] overview failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -537,6 +569,7 @@ export async function runSearch(deps: PipelineDeps, input: SearchInput, signal?:
 			lanes.push(event);
 			items = mergeItems(items, event.items);
 		} else if (event.type === "meta") meta = event;
+		else if (event.type === "ai_partial") continue;
 		else if (event.type === "ai") ai = event;
 		else totalMs = event.totalMs;
 	}
