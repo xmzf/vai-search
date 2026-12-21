@@ -110,6 +110,10 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 
 复制 `.dev.vars.example` 为 `.dev.vars`（已 gitignore）并填写；不要提交任何密钥。VPS 侧的密钥见 `deploy/vps/env.example`。
 
+## 自动部署
+
+推送到 `main` 后由 GitHub Actions 自动部署（`.github/workflows/deploy.yml`）：依次运行 `pnpm typecheck`、`pnpm test`、`pnpm build`，再用项目内的 `cf` 执行 `cf deploy --prebuilt --secrets-file .dev.vars`。仓库 Secrets 需要 `CLOUDFLARE_API_TOKEN`（Workers Scripts/KV/D1/Routes 权限的受限令牌）、`SEARXNG_KEY`、`SUMMARY_API_KEY`、`TYPESAFE_API_KEY`（占位 `unset`）。也可以本地手动 `pnpm deploy`。
+
 ## 判官与 Jev 模型
 
 判官层是可插拔的。没有配置任何模型时，内置的**启发式判官**回答一切：它用规则判断时间窗口、该查哪些来源、把请求裁成关键词，并按词面覆盖度给结果打分（确定、零成本、即时）。配置模型后，模型先回答；模型未配置、失败或被限流时，**自动回退**到启发式，搜索永远不会因为模型而停下来。
