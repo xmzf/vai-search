@@ -18,7 +18,8 @@ interface Props {
 	/** What the box shows; it follows this whenever the page changes it. */
 	query: string;
 	/** Carried over into every search made from this box. */
-	scope?: Pick<SearchParams, "vertical" | "window" | "sources">;
+	scope?: Pick<SearchParams, "vertical" | "window" | "sources" | "safe" | "from" | "to">;
+	initialMode?: SearchParams["vertical"];
 }
 
 /** Suggestions move slowly, and every keystroke would otherwise be a request. */
@@ -26,11 +27,11 @@ const cache = new Map<string, string[]>();
 const DEBOUNCE_MS = 120;
 const MAX_SUGGESTIONS = 8;
 
-export function SearchBox({ size, query, scope }: Props) {
+export function SearchBox({ size, query, scope, initialMode = "all" }: Props) {
 	const t = useT();
 	const lang = useStore(prefs, (state) => state.lang);
 	const [value, setValue] = useState(query);
-	const [mode, setMode] = useState<SearchParams["vertical"]>("all");
+	const [mode, setMode] = useState<SearchParams["vertical"]>(initialMode);
 	const [matches, setMatches] = useState<{ key: string; list: string[] }>();
 	const [composing, setComposing] = useState(false);
 	const [open, setOpen] = useState(false);

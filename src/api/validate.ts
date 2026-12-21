@@ -1,10 +1,13 @@
 /** Request validation for the search API. Everything the client sends is untrusted. */
 import { MAX_CONTEXT_CHARS } from "../ai/prompt.ts";
+import { isCalendarDate } from "../search/constraints.ts";
 import { SOURCE_IDS, isSourceId, isWindowId, type SourceId, type WindowId } from "../search/sources.ts";
 import { isVerticalId } from "../pipeline.ts";
+import { MAX_PAGE } from "./search-protocol.ts";
+
+export { MAX_PAGE } from "./search-protocol.ts";
 
 export const MAX_QUERY_LENGTH = 300;
-export const MAX_PAGE = 5;
 export const MAX_HISTORY_TURNS = 40;
 export const MAX_HISTORY_ANSWER_CHARS = 20_000;
 
@@ -17,6 +20,8 @@ export interface SearchRequest {
 	m?: string;
 	page?: number;
 	safe?: 0 | 1 | 2;
+	from?: string;
+	to?: string;
 	/** Interface language chosen by the user; AI answers are written in this language. */
 	lang?: string;
 	/** Earlier AI turns for a follow-up question. */
@@ -27,7 +32,8 @@ export class ValidationError extends Error {}
 
 export function validateSearchRequest(input: unknown): SearchRequest {
 	if (typeof input !== "object" || input === null) throw new ValidationError("Invalid input");
-	const { q, v, w, s, m, page, safe, lang, history } = input as Record<string, unknown>;
+	const { q, v, w, s, m, page: namedPage, p, safe, from, to, lang, history } = input as Record<string, unknown>;
+	const page = namedPage === undefined ? p : namedPage;
 	if (typeof q !== "string" || q.trim().length === 0 || q.length > MAX_QUERY_LENGTH) {
 		throw new ValidationError(`q must be a non-empty string up to ${MAX_QUERY_LENGTH} characters`);
 	}
@@ -61,6 +67,15 @@ export function validateSearchRequest(input: unknown): SearchRequest {
 		if (safe !== 0 && safe !== 1 && safe !== 2) throw new ValidationError("safe must be 0, 1 or 2");
 		out.safe = safe;
 	}
+	if (from !== undefined) {
+		if (!isCalendarDate(from)) throw new ValidationError("from must be a date in YYYY-MM-DD format");
+		out.from = from;
+	}
+	if (to !== undefined) {
+		if (!isCalendarDate(to)) throw new ValidationError("to must be a date in YYYY-MM-DD format");
+		out.to = to;
+	}
+	if (out.from && out.to && out.from > out.to) throw new ValidationError("from must be on or before to");
 	if (typeof lang === "string" && /^[a-zA-Z]{2,3}(-[a-zA-Z]{2,4})?$/.test(lang)) out.lang = lang;
 	if (history !== undefined) {
 		if (!Array.isArray(history)) throw new ValidationError("history must be an array of {q, a} turns");

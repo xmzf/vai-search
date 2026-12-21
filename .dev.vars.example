@@ -12,3 +12,9 @@ SEARXNG_KEY=
 # cloudflare.config.ts and a real SUMMARY_API_KEY is put here.
 SUMMARY_API_KEY=unset
 TYPESAFE_API_KEY=unset
+
+# Optional site-wide Turnstile. Set both widget keys and an independent random
+# signing secret of at least 32 characters to enable verification.
+TURNSTILE_SITE_KEY=unset
+TURNSTILE_SECRET_KEY=unset
+SEARCH_VERIFICATION_SECRET=unset

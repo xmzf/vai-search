@@ -766,6 +766,15 @@ body:has(dialog[open]) {
 	font: var(--type-title-small);
 }
 
+.verification-dialog .filter-options > p {
+	margin-block: 8px 16px;
+}
+
+.verification-dialog .verification-status {
+	min-height: 24px;
+	color: var(--md-sys-color-on-surface-variant);
+}
+
 .tool-group {
 	display: flex;
 	flex-wrap: wrap;
@@ -776,6 +785,24 @@ body:has(dialog[open]) {
 .tool-group .chip {
 	height: 38px;
 	padding: 0 12px;
+}
+
+.filter-dates {
+	margin-top: 12px;
+}
+
+.filter-dates label {
+	display: grid;
+	gap: 4px;
+	font: var(--type-label-medium);
+}
+
+.filter-dates input {
+	padding: 6px 8px;
+	border: 1px solid var(--md-sys-color-outline);
+	border-radius: var(--shape-small);
+	background: var(--md-sys-color-surface);
+	color: var(--md-sys-color-on-surface);
 }
 
 .tool-group .chip:not(.is-selected) {
@@ -1971,6 +1998,44 @@ body:has(dialog[open]) {
 	display: flex;
 	justify-content: flex-end;
 	margin: 4px 0 24px;
+}
+
+.ai-thread-actions {
+	display: flex;
+	gap: 8px;
+	margin-bottom: 8px;
+}
+
+.ai-history-list {
+	list-style: none;
+	padding: 0;
+}
+
+.ai-history-list li {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.ai-history-list a {
+	display: grid;
+	flex: 1;
+	min-width: 0;
+	padding-block: 10px;
+	color: var(--md-sys-color-on-surface);
+}
+
+.ai-history-list a span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.ai-history-list time {
+	font: var(--type-label-medium);
+	color: var(--md-sys-color-on-surface-variant);
 }
 
 .ai-turn {

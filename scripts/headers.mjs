@@ -24,11 +24,12 @@ const hash = createHash("sha256").update(inline[1]).digest("base64");
 
 const policy = [
 	"default-src 'self'",
-	`script-src 'self' 'sha256-${hash}'`,
+	`script-src 'self' 'sha256-${hash}' https://challenges.cloudflare.com`,
 	"style-src 'self'",
 	// Result pictures and icons come from their own sites; icons as data URLs.
 	"img-src 'self' data: https:",
 	"connect-src 'self'",
+	"frame-src https://challenges.cloudflare.com",
 	"font-src 'self'",
 	"object-src 'none'",
 	"base-uri 'self'",

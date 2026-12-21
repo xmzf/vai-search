@@ -4,6 +4,7 @@ import { handleImage } from "./api/image.ts";
 import { json } from "./api/http.ts";
 import { handleConfig, handleSearch } from "./api/search.ts";
 import { handleSuggest } from "./api/suggest.ts";
+import { handleVerification } from "./api/verification.ts";
 import { laneCache } from "./search/cache.ts";
 import { addPublicPageSeo } from "./seo.ts";
 
@@ -37,6 +38,7 @@ async function api(request: Request, url: URL): Promise<Response> {
 	const path = url.pathname;
 	if (path === "/healthz") return health(request);
 	if (path === "/api/search") return handleSearch(request);
+	if (path === "/api/verify") return handleVerification(request, env);
 	if (path === "/api/suggest") return handleSuggest(request, url, laneCache(caches.default));
 	if (path === "/api/favicon") return handleFavicon(request, url);
 	if (path === "/api/image") return handleImage(request, url);

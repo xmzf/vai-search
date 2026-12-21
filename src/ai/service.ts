@@ -4,9 +4,8 @@
  * model call.
  *
  * The cache is keyed by answer mode, interface language, time window, prompt
- * version, the normalised question and any follow-up history. A hit is returned
- * as-is; a miss is generated once from the grounding rows, streamed in partial
- * snapshots, and stored for the lifetime of its window.
+ * version and the normalised question. Follow-ups and explicitly filtered
+ * requests stream their answer without writing to the shared answer cache.
  *
  * Abuse guards sit on the expensive path only (cache miss): each IP may cause
  * a limited number of generations a day and the whole deployment has a daily
@@ -39,6 +38,8 @@ export interface AiRequest {
 	language: string;
 	window: WindowId;
 	items: readonly RankedItem[];
+	/** A filtered search may have a different grounding set than the shared answer. */
+	cacheable?: boolean;
 	/** Hashed client address, only for the per-IP daily generation limit. */
 	clientId?: string;
 	/** Earlier turns of this conversation, oldest first. */
@@ -84,9 +85,7 @@ const TTL_SECONDS: Record<WindowId, number> = {
 
 function cacheKey(mode: AiMode, request: AiRequest): string {
 	const query = request.query.trim().replace(/\s+/g, " ").toLowerCase();
-	const history = (request.history ?? []).map((turn) => `${turn.q}\u0001${turn.a}`).join("\u0002");
-	const material = history === "" ? query : `${query}\u0000${history}`;
-	return `ai|${AI_ANSWER_VERSION}|${AI_PROMPT_VERSION}|${request.language}|${request.window}|${mode}|${hashKey(material)}`;
+	return `ai|${AI_ANSWER_VERSION}|${AI_PROMPT_VERSION}|${request.language}|${request.window}|${mode}|${hashKey(query)}`;
 }
 
 export function aiService(config: SummaryConfig, cache: LaneCache, limits: LimitStore = kvLimitStore(cache)): AiService {
@@ -125,8 +124,8 @@ async function* answerStream(
 		return;
 	}
 
-	const key = cacheKey(mode, request);
-	const stored = await cache.get(key);
+	const key = request.cacheable === false || request.history?.length ? undefined : cacheKey(mode, request);
+	const stored = key === undefined ? null : await cache.get(key);
 	if (stored) {
 		try {
 			const answer = JSON.parse(stored) as AiAnswer;
@@ -197,7 +196,7 @@ async function* answerStream(
 		if (last.heading !== "" || last.summary !== "" || last.sections.length > 0) {
 			yield { partial: { ...last, sources: answer.sources } };
 		}
-		await cache.put(key, JSON.stringify(answer), TTL_SECONDS[request.window] ?? TTL_SECONDS.any);
+		if (key !== undefined) await cache.put(key, JSON.stringify(answer), TTL_SECONDS[request.window] ?? TTL_SECONDS.any);
 		yield { outcome: { answer } };
 	} catch (error) {
 		if (signal?.aborted) throw error;

@@ -2,6 +2,7 @@ import { useEffect } from "preact/hooks";
 import { About } from "./components/About.tsx";
 import { Home } from "./components/Home.tsx";
 import { Results } from "./components/Results.tsx";
+import { VerificationDialog } from "./components/VerificationDialog.tsx";
 import { prefs, useT } from "./prefs.ts";
 import { useStore } from "./store.ts";
 import { route, searchKey } from "./router.ts";
@@ -43,6 +44,9 @@ export function App() {
 
 	if (current.name === "about") return <About />;
 	// A new search gets a fresh page: the component is keyed by what the server sees.
-	if (current.name === "search" && current.params.q !== "") return <Results key={searchKey(current.params)} params={current.params} />;
-	return <Home />;
+	if (current.name === "search" && current.params.q !== "") {
+		return <><Results key={searchKey(current.params)} params={current.params} /><VerificationDialog /></>;
+	}
+	const ai = current.name === "search" && current.params.vertical === "ai";
+	return <Home key={String(ai)} ai={ai} />;
 }

@@ -1,25 +1,47 @@
 /** The search API as the page calls it: one request answered with a stream of events. */
 import type { SearchEvent } from "../../src/pipeline.ts";
+import { VERIFICATION_REQUIRED } from "../../src/api/search-protocol.ts";
+import { requestVerification } from "./verification.ts";
+import type { SearchParams } from "../router.ts";
 
 export interface SearchBody {
 	q: string;
 	v?: string;
 	w?: string;
 	s?: string[];
-	p?: number;
+	page?: number;
+	safe?: 0 | 1 | 2;
+	from?: string;
+	to?: string;
 	/** Interface language: the AI writes its answer in this language. */
 	lang?: string;
 	/** Earlier turns of an AI conversation, oldest first. */
 	history?: { q: string; a: string }[];
 }
 
+export function searchBody(params: SearchParams, lang: string): SearchBody {
+	return {
+		q: params.q,
+		v: params.vertical,
+		w: params.window,
+		s: params.sources,
+		page: params.page,
+		safe: params.safe,
+		from: params.from,
+		to: params.to,
+		lang,
+	};
+}
+
 /** The request was refused before any result; `status` is the HTTP status. */
 export class SearchFailure extends Error {
 	readonly status: number;
+	readonly code?: unknown;
 
-	constructor(status: number, message: string) {
+	constructor(status: number, message: string, code?: unknown) {
 		super(message);
 		this.status = status;
+		this.code = code;
 	}
 }
 
@@ -29,20 +51,25 @@ export class SearchFailure extends Error {
  * is turned away, or with a network error when the service cannot be reached.
  */
 export async function streamSearch(body: SearchBody, onEvent: (event: SearchEvent) => void, signal: AbortSignal): Promise<void> {
-	const response = await fetch("/api/search", {
+	const options = {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
 		signal,
-	});
-	if (!response.ok || !response.body) {
-		let message = "";
-		try {
-			message = String(((await response.json()) as { message?: unknown }).message ?? "");
-		} catch {
-			// No explanation came along; the status says enough.
+	};
+	let response = await fetch("/api/search", options);
+	if (response.status === 403) {
+		const details = await errorDetails(response);
+		if (details.error === VERIFICATION_REQUIRED && typeof details.siteKey === "string" && details.siteKey !== "") {
+			if (await requestVerification(details.siteKey, signal)) response = await fetch("/api/search", options);
+			else throw new SearchFailure(403, "", VERIFICATION_REQUIRED);
+		} else {
+			throw new SearchFailure(response.status, String(details.message ?? ""), details.error);
 		}
-		throw new SearchFailure(response.status, message);
+	}
+	if (!response.ok || !response.body) {
+		const details = await errorDetails(response);
+		throw new SearchFailure(response.status, String(details.message ?? ""), details.error);
 	}
 
 	const reader = response.body.getReader();
@@ -65,4 +92,8 @@ export async function streamSearch(body: SearchBody, onEvent: (event: SearchEven
 			}
 		}
 	}
+}
+
+async function errorDetails(response: Response): Promise<{ message?: unknown; error?: unknown; siteKey?: unknown }> {
+	return (await response.json().catch(() => null) as { message?: unknown; error?: unknown; siteKey?: unknown } | null) ?? {};
 }

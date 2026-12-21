@@ -4,8 +4,9 @@
  * the Worker on the viewer's behalf. The allow-list is the whole of the
  * security here: nothing outside it is ever requested, so this is not a proxy.
  */
+import { env } from "cloudflare:workers";
 import { APP_UA } from "../search/fetch.ts";
-import { requestSite } from "./http.ts";
+import { limitAuxiliary, requestSite } from "./http.ts";
 
 const HOSTS = new Set(["upload.wikimedia.org", "thumb.wikimedia.org", "i.ytimg.com", "img.youtube.com"]);
 const TTL_SECONDS = 7 * 24 * 3600;
@@ -31,6 +32,9 @@ export async function handleImage(request: Request, url: URL): Promise<Response>
 	const key = new Request(`https://image.vai.search/${encodeURIComponent(target.href)}`);
 	const cached = await edge.match(key);
 	if (cached) return cached;
+
+	const limited = await limitAuxiliary(request, env.AUX_RATE_LIMIT, "image");
+	if (limited) return limited;
 
 	// A host that fails, throttles or answers with something that is not a picture is a miss.
 	const upstream = await fetch(target, {

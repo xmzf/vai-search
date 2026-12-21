@@ -25,7 +25,7 @@ export interface LaneState {
 	error?: { reason: string; message: string };
 }
 
-export type Failure = { kind: "rate" | "server" | "network"; message: string };
+export type Failure = { kind: "rate" | "server" | "network" | "verification"; message: string };
 
 /** What the AI wrote for this search: an overview (after results) or a full answer. */
 export interface AiState {
@@ -56,6 +56,7 @@ export interface SearchState {
 	/** The latest snapshot while an answer is still streaming. */
 	aiPartial?: { mode: "overview" | "full"; answer: PartialAnswer };
 	totalMs: number;
+	more?: boolean;
 }
 
 export function startState(params: SearchParams): SearchState {
@@ -76,6 +77,10 @@ export function startState(params: SearchParams): SearchState {
 
 export function failedState(state: SearchState, failure: Failure): SearchState {
 	return { ...state, status: "error", failure };
+}
+
+export function restoredAnswer(params: SearchParams, answer: AiAnswer): SearchState {
+	return { ...startState(params), status: "done", ended: true, ai: { mode: "full", answer } };
 }
 
 /** The same search shown in another order, without asking anyone again. */
@@ -122,7 +127,7 @@ export function reduce(state: SearchState, event: SearchEvent): SearchState {
 				unavailable: [...new Set([...state.unavailable, ...event.unavailable])],
 			};
 		case "done":
-			return { ...state, status: "done", totalMs: event.totalMs };
+			return { ...state, status: "done", totalMs: event.totalMs, more: event.more };
 		case "ai_partial":
 			return { ...state, aiPartial: { mode: event.mode, answer: event.answer } };
 		case "ai":

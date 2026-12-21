@@ -42,11 +42,17 @@ jobs:
           SEARXNG_KEY: ${{ secrets.SEARXNG_KEY }}
           SUMMARY_API_KEY: ${{ secrets.SUMMARY_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+          SEARCH_VERIFICATION_SECRET: ${{ secrets.SEARCH_VERIFICATION_SECRET }}
         run: |
           cat > .dev.vars <<EOF
           SEARXNG_KEY=${SEARXNG_KEY}
           SUMMARY_API_KEY=${SUMMARY_API_KEY}
           TYPESAFE_API_KEY=${TYPESAFE_API_KEY}
+          TURNSTILE_SITE_KEY=${TURNSTILE_SITE_KEY:-unset}
+          TURNSTILE_SECRET_KEY=${TURNSTILE_SECRET_KEY:-unset}
+          SEARCH_VERIFICATION_SECRET=${SEARCH_VERIFICATION_SECRET:-unset}
           EOF
 
       - name: Build

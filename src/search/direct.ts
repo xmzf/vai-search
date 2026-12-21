@@ -25,6 +25,7 @@ async function wikipedia(query: EngineQuery, signal?: AbortSignal): Promise<RawR
 		gsrsearch: query.query,
 		gsrnamespace: "0",
 		gsrlimit: String(query.maxResults),
+		gsroffset: String((Math.max(1, query.page) - 1) * query.maxResults),
 		gsrwhat: "text",
 		// The lead sentences make a better snippet than the match fragment.
 		prop: "extracts|pageimages|info",
