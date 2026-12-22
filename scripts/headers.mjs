@@ -27,7 +27,9 @@ const policy = [
 	`script-src 'self' 'sha256-${hash}' https://challenges.cloudflare.com`,
 	"style-src 'self'",
 	// Result pictures and icons come from their own sites; icons as data URLs.
-	"img-src 'self' data: https:",
+	// blob: is for the local custom backdrop, which never leaves the device.
+	"img-src 'self' data: blob: https:",
+	"media-src 'self' blob:",
 	"connect-src 'self'",
 	"frame-src https://challenges.cloudflare.com",
 	"font-src 'self'",
@@ -52,6 +54,9 @@ const headers = `/*
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+/bg-*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=86400
 `;
 
 mkdirSync(dirname(fileURLToPath(TARGET)), { recursive: true });

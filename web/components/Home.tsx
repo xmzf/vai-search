@@ -2,11 +2,14 @@ import { Icon } from "./Icon.tsx";
 import { AiHistory } from "./AiHistory.tsx";
 import { AccountMenu } from "./AccountMenu.tsx";
 import { Footer } from "./Footer.tsx";
+import { HomeBackground } from "./HomeBackground.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
 import { Wordmark } from "./Wordmark.tsx";
+import { background } from "../backgrounds.ts";
 import { setTheme, useT } from "../prefs.ts";
 import { follow } from "../router.ts";
+import { useStore } from "../store.ts";
 
 function switchTheme() {
 	const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
@@ -15,8 +18,10 @@ function switchTheme() {
 
 export function Home({ ai = false }: { ai?: boolean }) {
 	const t = useT();
+	const layout = useStore(background, (state) => state.layout);
 	return (
-		<div class="home">
+		<div class={`home${layout === "full" ? " is-full" : ""}`}>
+			<HomeBackground />
 			<header class="home-top">
 				<a {...follow("/about")} class="text-button">
 					{t("footer.about")}

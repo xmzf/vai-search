@@ -243,9 +243,10 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 
 - **颜色**：`scripts/tokens.mjs` 在 CIELAB 里生成色调调色板（亮度即 L*；色度按 Material 自身调色板校准的 HCT→CIELAB 比率换算，再二分回缩到 sRGB 色域内），套用 TONAL_SPOT（主色、次色、第三色偏移 60°、近中性表面、标准红色误差色），品牌主色/次色比默认更鲜艳一些。输出 `web/styles/tokens.css`：亮色在 `:root`，暗色在 `prefers-color-scheme: dark` 与 `data-theme="dark"` 两个块里，并包含状态层颜色和搜索框的焦点环颜色。
 - **字体**：只有系统字体栈（Windows 的 Segoe UI / Microsoft YaHei UI，macOS 的 PingFang，Android 的默认中文），不请求任何外部字体。
-- **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 37 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
+- **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 44 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
 - **标志**：V 取自提供的图形，裁去留白后存为 `public/v-mark.png`（透明 PNG），直接嵌在字标里当作 “vAI” 的 v，不再有单独的图标；`public/favicon.png`、`apple-touch-icon.png`、`icon-192.png`、`icon-512.png` 都由同一张图生成。
-- **首页** 居中的字标下是 64px 高的搜索框，窄屏下为 56px。页底的湖景插画随主题切换，浅色使用 `public/sunrise.webp`，深色使用 `public/moonrise.webp`。
+- **首页** 居中的字标下是 64px 高的搜索框，窄屏下为 56px。页底（或整屏）背景随主题与设置切换：原始插画浅色 `public/sunrise.webp`、深色 `public/moonrise.webp`；桌面端「自动」模式会在每次打开时随机在循环视频 `public/bg-meadow.mp4`（7.4 秒无缝循环，约 0.7 MB，720p24，静音）与原插画之间选一个，手机默认不播放视频、只显示原插画，但设置里可手动选视频；弱网、省流模式或视频 5 秒内未就绪时自动回落到原插画。
+- **背景设置**（设置面板）：背景可选「自动（每次随机）／草原小路／原静态背景／本机自定义」，背景范围可选「底部景观／整屏」。本机自定义支持图片或视频（图片 ≤20 MB、视频 ≤60 MB），只存当前浏览器的 IndexedDB、不会上传；背景始终静音。
 - **响应头**：`scripts/headers.mjs` 生成 `public/_headers`，其中 Content-Security-Policy 只放行一段内联脚本——`index.html` 里首帧前应用已保存主题的那一行——用它的 SHA-256 哈希放行，哈希由脚本从 `index.html` 现算，两者不会漂移。Worker 为所有动态响应再加 `nosniff`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy`、`COOP`。
 - **无障碍**：语义化地标与标签、搜索框 combobox + listbox 键盘导航（↑/↓/Enter/Esc）、`/` 聚焦搜索框、可见焦点环、`prefers-reduced-motion` 下关闭动画。
 
@@ -255,13 +256,13 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 pnpm test
 ```
 
-98 个单元测试（`node --test` 直接跑 TypeScript），全部模拟 `fetch`：文本与时间解析、Yahoo! JAPAN 页面解析、Brave 链接还原（302 与“即将跳转”页两种形态）、SearXNG 结果映射（含 Bing、Stack Overflow、crates.io 等各站字段）、排序/聚类/合并/稳定序、启发式判官与回退、请求校验与筛选约束、判官配置与模型选择、缓存去重、AI 历史/追问、Turnstile 突发验证与一次性凭证兑换，以及用假后端跑完整流式管线的顺序与缓存测试。
+102 个单元测试（`node --test` 直接跑 TypeScript），全部模拟 `fetch`：文本与时间解析、Yahoo! JAPAN 页面解析、Brave 链接还原（302 与“即将跳转”页两种形态）、SearXNG 结果映射（含 Bing、Stack Overflow、crates.io 等各站字段）、排序/聚类/合并/稳定序、启发式判官与回退、请求校验与筛选约束、判官配置与模型选择、缓存去重、AI 历史/追问、Turnstile 突发验证与一次性凭证兑换、背景选择/弱网回落/本地文件校验，以及用假后端跑完整流式管线的顺序与缓存测试。
 
 ## 隐私
 
 - Workers 的可观测性关闭了逐次请求日志（`invocationLogs: false`），并抹去请求 URL 里的查询词（`redactQueryString: true`）。
 - 搜索使用内存与边缘缓存加速重复查询；AI 限额用 D1 存按 IP 哈希的每日/每分钟计数与全站生成计数（不存原始 IP），短期人机验证凭证只存摘要；AI 答案存 KV 供跨用户复用。登录是可选的：使用热土账号时只保存一个 HMAC 签名的 HttpOnly 会话 Cookie（不保存密码，用户 access_token 不落盘），退出即清除。
-- 主题、语言偏好和 AI 对话历史保存在浏览器 `localStorage`（历史可按访客与热土账号分开，可关闭、删除或清空）；前端不加载任何第三方脚本，只有触发人机验证时才加载 Cloudflare Turnstile 脚本。
+- 主题、语言偏好、背景选择（含仅存本机 IndexedDB 的自定义背景）和 AI 对话历史保存在浏览器本地（历史可按访客与热土账号分开，可关闭、删除或清空）；前端不加载任何第三方脚本，只有触发人机验证时才加载 Cloudflare Turnstile 脚本。
 
 ## 已知限制
 
