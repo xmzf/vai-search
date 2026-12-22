@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { TargetedInputEvent } from "preact";
 import { AiFavicon, AiSourceChip, AiText } from "./AiParts.tsx";
+import { AiHistory } from "./AiHistory.tsx";
 import { AccountMenu } from "./AccountMenu.tsx";
 import { FilterBar } from "./FilterBar.tsx";
 import { Footer } from "./Footer.tsx";
@@ -9,16 +10,18 @@ import { SearchBox } from "./SearchBox.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
 import { Wordmark } from "./Wordmark.tsx";
 import { crumbs } from "../format.ts";
+import { auth } from "../auth.ts";
 import { prefs, useT } from "../prefs.ts";
-import { follow, searchHref, type SearchParams } from "../router.ts";
+import { follow, navigate, searchHref, type SearchParams } from "../router.ts";
 import { useStore } from "../store.ts";
-import { failedState, reduce, startState, type LaneState, type SearchState } from "../search/session.ts";
-import { streamSearch } from "../search/stream.ts";
+import { appendTurn, historyEnabled, readConversation, saveConversation } from "../search/ai-history.ts";
+import { failedState, reduce, restoredAnswer, startState, type LaneState, type SearchState } from "../search/session.ts";
+import { searchBody, streamSearch } from "../search/stream.ts";
 import { failureOf, useSearch } from "../search/use-search.ts";
 import type { AiAnswer, AiSource, PartialAnswer } from "../../src/ai/answer.ts";
 
 interface FollowUp {
-	id: number;
+	id: string;
 	question: string;
 	state: SearchState;
 }
@@ -58,21 +61,72 @@ function conversationHistory(initialQuestion: string, initial: SearchState, foll
  * follow-up box that carries the conversation on without leaving the page.
  */
 export function AiPage({ params }: { params: SearchParams }) {
+	const { loaded, historyScope } = useStore(auth, (session) => session);
+	const t = useT();
+	if (params.conversationId && !loaded) return <p class="empty" role="status">{t("auth.loading")}</p>;
+	return <ConversationPage params={params} scope={historyScope} sessionLoaded={loaded} />;
+}
+
+function ConversationPage({ params: routeParams, scope, sessionLoaded }: { params: SearchParams; scope?: string; sessionLoaded: boolean }) {
 	const [attempt, setAttempt] = useState(0);
-	const state = useSearch(params, attempt);
+	const [saved] = useState(() => scope && routeParams.conversationId ? readConversation(scope, routeParams.conversationId) : undefined);
+	const missing = Boolean(routeParams.conversationId && !saved);
+	const params = saved ? { ...saved.params, conversationId: saved.id } : routeParams;
+	const state = useSearch(params, attempt, missing ? undefined : saved?.turns[0]?.answer, !missing);
 	const t = useT();
 	const lang = useStore(prefs, (preferences) => preferences.lang);
 
-	const [followUps, setFollowUps] = useState<FollowUp[]>([]);
+	const [followUps, setFollowUps] = useState<FollowUp[]>(() => missing ? [] : saved?.turns.slice(1).map((turn) => ({
+		id: turn.id,
+		question: turn.question,
+		state: restoredAnswer({ ...params, q: turn.question, page: 1 }, turn.answer),
+	})) ?? []);
 	const [followText, setFollowText] = useState("");
 	const [submitting, setSubmitting] = useState(false);
 	const activeRequest = useRef<AbortController | null>(null);
-	const nextId = useRef(1);
+	const savedIds = useRef(new Set(saved?.turns.map((turn) => turn.id)));
+	const savedFirst = useRef(Boolean(saved));
+	const [readyToReply, setReadyToReply] = useState(Boolean(saved));
+	const [storageError, setStorageError] = useState(false);
 	const newestTurn = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
-		if (followUps.length > 0) newestTurn.current?.scrollIntoView({ block: "start" });
+		if (followUps.length > (saved?.turns.length ?? 1) - 1) newestTurn.current?.scrollIntoView({ block: "start" });
 	}, [followUps.length]);
+
+	useEffect(() => {
+		const answer = state.ai?.answer;
+		if (savedFirst.current || missing || !state.ended || !answer || !sessionLoaded) return;
+		savedFirst.current = true;
+		// Settling the initial save replaces this page. Never discard a draft typed during a slow session lookup.
+		if (!scope || !historyEnabled(scope)) {
+			setReadyToReply(true);
+			return;
+		}
+		const id = crypto.randomUUID();
+		let current = true;
+		saveConversation(scope, id, params, { id, question: params.q, answer }).then((success) => {
+			if (!current) return;
+			if (success) navigate(searchHref({ ...params, conversationId: id }), { replace: true, keepScroll: true });
+			else {
+				if (historyEnabled(scope)) setStorageError(true);
+				setReadyToReply(true);
+			}
+		}).catch(() => { if (current) setStorageError(true); });
+		return () => { current = false; };
+	}, [state.ended, state.ai?.answer, missing, scope, sessionLoaded]);
+
+	useEffect(() => {
+		if (!scope || !params.conversationId || missing) return;
+		for (const turn of followUps) {
+			const answer = turn.state.ai?.answer;
+			if (!turn.state.ended || !answer || savedIds.current.has(turn.id)) continue;
+			savedIds.current.add(turn.id);
+			appendTurn(scope, params.conversationId, { id: turn.id, question: turn.question, answer })
+				.then((success) => { if (!success) setStorageError(true); })
+				.catch(() => setStorageError(true));
+		}
+	}, [followUps, params.conversationId, missing, scope]);
 
 	useEffect(
 		() => () => {
@@ -81,27 +135,27 @@ export function AiPage({ params }: { params: SearchParams }) {
 		[],
 	);
 
-	const resultsHref = searchHref({ q: params.q, vertical: "all", window: params.window });
+	const resultsHref = searchHref({ ...params, vertical: "all", page: 1 });
+	const lastTurn = followUps.at(-1);
 	const latestState = followUps.length > 0 ? followUps[followUps.length - 1]!.state : state;
 	const latestAnswer = latestState.ai?.mode === "full" ? latestState.ai.answer : undefined;
 	const latestPartial = latestState.aiPartial?.mode === "full" ? latestState.aiPartial.answer : undefined;
 	const citations = latestAnswer?.sources ?? latestPartial?.sources ?? [];
-	const canFollowUp = Boolean(state.ai?.mode === "full" && state.ai.answer) && !state.failure;
+	const canFollowUp = (readyToReply || storageError) && Boolean(state.ai?.mode === "full" && state.ai.answer) && !state.failure;
 
-	const askFollowUp = (event: Event) => {
-		event.preventDefault();
-		const question = followText.trim();
-		if (question === "" || submitting) return;
-		const history = conversationHistory(params.q, state, followUps);
+	const askFollowUp = (question: string, retryId?: string) => {
+		if (question === "" || activeRequest.current) return;
+		const history = conversationHistory(params.q, state, followUps.filter((turn) => turn.id !== retryId));
 		const turnParams: SearchParams = { ...params, q: question, page: 1 };
-		const id = nextId.current++;
+		const id = retryId ?? crypto.randomUUID();
 		const controller = new AbortController();
 		activeRequest.current = controller;
-		setFollowText("");
+		if (!retryId) setFollowText("");
 		setSubmitting(true);
-		setFollowUps((previous) => [...previous, { id, question, state: startState(turnParams) }]);
+		const turn = { id, question, state: startState(turnParams) };
+		setFollowUps((previous) => retryId ? previous.map((entry) => entry.id === retryId ? turn : entry) : [...previous, turn]);
 		streamSearch(
-			{ q: question, v: "ai", w: params.window, s: params.sources, p: 1, lang, history },
+			{ ...searchBody(turnParams, lang), history },
 			(streamEvent) =>
 				setFollowUps((previous) => previous.map((turn) => (turn.id === id ? { ...turn, state: reduce(turn.state, streamEvent) } : turn))),
 			controller.signal,
@@ -117,6 +171,7 @@ export function AiPage({ params }: { params: SearchParams }) {
 				setFollowUps((previous) => previous.map((turn) => (turn.id === id ? { ...turn, state: failedState(turn.state, failureOf(error)) } : turn)));
 			})
 			.finally(() => {
+				activeRequest.current = null;
 				if (!controller.signal.aborted) setSubmitting(false);
 			});
 	};
@@ -125,14 +180,14 @@ export function AiPage({ params }: { params: SearchParams }) {
 		<div class="page">
 			<header class="topbar">
 				<Wordmark />
-				<SearchBox size="small" query={params.q} scope={{ vertical: params.vertical, window: params.window, sources: params.sources }} />
+				<SearchBox size="small" query={params.q} scope={{ vertical: params.vertical, window: params.window, sources: params.sources, safe: params.safe, from: params.from, to: params.to }} />
 				<div class="topbar-actions">
 					<SettingsMenu />
 					<AccountMenu />
 				</div>
 			</header>
 			<FilterBar params={params} state={state} />
-			{(state.status === "searching" || submitting) && (
+			{((!missing && state.status === "searching") || submitting) && (
 				<div class="progress" role="progressbar" aria-label={t("status.searching")}>
 					<span class="progress-bar" />
 				</div>
@@ -140,15 +195,27 @@ export function AiPage({ params }: { params: SearchParams }) {
 
 			<div class="results results-ai">
 				<main class="results-main">
-					<Turn question={params.q} state={state} initial onRetry={() => setAttempt((count) => count + 1)} resultsHref={resultsHref} />
+					<div class="ai-thread-actions">
+						<AiHistory />
+						<a {...follow(searchHref({ q: "", vertical: "ai" }))} class="text-button">{t("ai.history.new")}</a>
+					</div>
+					{storageError && <p role="status" class="empty-text">{t("ai.history.storageError")}</p>}
+					{missing ? (
+						<p class="empty-text" role="status">{t("ai.history.missing")}</p>
+					) : <Turn question={params.q} state={state} initial onRetry={() => setAttempt((count) => count + 1)} resultsHref={resultsHref} />}
 					{followUps.map((turn, index) => (
 						<div class="ai-turn" key={turn.id} ref={index === followUps.length - 1 ? newestTurn : undefined}>
-							<Turn question={turn.question} state={turn.state} resultsHref={searchHref({ q: turn.question, window: params.window })} />
+							<Turn question={turn.question} state={turn.state}
+								onRetry={!submitting && turn === lastTurn ? () => askFollowUp(turn.question, turn.id) : undefined}
+								resultsHref={searchHref({ ...params, q: turn.question, vertical: "all", page: 1 })} />
 						</div>
 					))}
 					{canFollowUp && (
 						<div class="ai-composer">
-							<form class="ai-followup" onSubmit={askFollowUp}>
+							<form class="ai-followup" onSubmit={(event) => {
+								event.preventDefault();
+								askFollowUp(followText.trim());
+							}}>
 								<input
 									class="ai-followup-input"
 									type="text"
@@ -231,10 +298,10 @@ function Turn({ question, state, initial = false, onRetry, resultsHref }: TurnPr
 				<div class="empty" role="alert">
 					<Icon name="error" size={40} />
 					<h2 class="empty-title">
-						{t(failure.kind === "rate" ? "status.error.rate" : failure.kind === "server" ? "status.error.server" : "status.error.network")}
+						{t(`status.error.${failure.kind}`)}
 					</h2>
 					{failure.kind === "rate" && failure.message !== "" && <p class="empty-text">{failure.message}</p>}
-					{initial && onRetry && (
+					{onRetry && (
 						<button type="button" class="button button-filled" onClick={onRetry}>
 							<Icon name="refresh" size={18} />
 							{t("status.retry")}
@@ -312,7 +379,7 @@ function Turn({ question, state, initial = false, onRetry, resultsHref }: TurnPr
 					<h2 class="empty-title">{t("ai.failed")}</h2>
 					<p class="empty-text">{t("ai.failed.hint")}</p>
 					<div class="ai-empty-actions">
-						{initial && onRetry && (
+					{onRetry && (
 							<button type="button" class="button button-filled" onClick={onRetry}>
 								<Icon name="refresh" size={18} />
 								{t("status.retry")}

@@ -6,8 +6,9 @@
  * parameter, so this is not a proxy to arbitrary addresses. Both answer 404
  * for a site they do not know, which the page turns into a letter avatar.
  */
+import { env } from "cloudflare:workers";
 import { APP_UA } from "../search/fetch.ts";
-import { requestSite } from "./http.ts";
+import { limitAuxiliary, requestSite } from "./http.ts";
 
 /** A DNS name: letters, digits, hyphens and underscores in labels, an alphabetic top level. */
 const HOST_PATTERN = /^(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z]{2,63}$/i;
@@ -43,6 +44,9 @@ export async function handleFavicon(request: Request, url: URL): Promise<Respons
 
 	const missedAt = missing.get(host);
 	if (missedAt !== undefined && missedAt > Date.now()) return notFound();
+
+	const limited = await limitAuxiliary(request, env.AUX_RATE_LIMIT, "favicon");
+	if (limited) return limited;
 
 	const headers = { "user-agent": APP_UA, accept: "image/*" };
 	for (const service of SERVICES) {

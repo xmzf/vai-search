@@ -8,8 +8,8 @@
 
 ## 界面与体验
 
-- **搜索与筛选** 首页可直接切换 AI 模式，或选择图片、视频、资讯、学术和代码搜索。结果页可在「筛选」中一次应用时间、排序和多项来源设置。点击图片打开预览，用左右方向键切换，按 Esc 关闭。
-- **AI 概览与 AI 模式**：`全部` 页在结果上方按需出现一张可折叠的 AI 概览卡（流式写入、内嵌 [n] 引用编号、可展开的来源列表）；`AI 模式` 是流式的完整分节回答、要点后来源胶囊、右侧「引用」面板和底部追问框。复制回答时会附上引用网址。判官（Clef）决定“有没有必要出概览”，**正文由单独的 OpenAI 兼容语言模型（Lunora `deepseek-v4.1-flash`）生成**，并按用户所选的**界面语言**（中文/English）回答；回答支持 Markdown 与代码块渲染；同一问题的答案存 KV，其他用户直接复用，不再调用模型。
+- **搜索与筛选** 首页可直接切换 AI 模式，或选择图片、视频、资讯、学术和代码搜索。结果页可在「筛选」中一次应用时间、排序、安全搜索和多项来源设置。搜索框支持 `"精确短语"`、`-排除词`、`site:example.org` 和 `filetype:pdf`。系统按标题与摘要比对词语，按网址比对站点与文件扩展名。自定义日期范围筛选具有有效发布日期的结果，起止日期均包含在内。安全搜索仅使用向上游传递过滤级别的来源。点击图片打开预览，用左右方向键切换，按 Esc 关闭。
+- **AI 概览与 AI 模式**：`全部` 页在结果上方按需出现一张可折叠的 AI 概览卡（流式写入、内嵌 [n] 引用编号、可展开的来源列表）；`AI 模式` 是流式的完整分节回答、要点后来源胶囊、右侧「引用」面板和底部追问框。复制回答时会附上引用网址。判官（Clef）决定“有没有必要出概览”，**正文由单独的 OpenAI 兼容语言模型（Lunora `deepseek-v4.1-flash`）生成**，并按用户所选的**界面语言**（中文/English）回答。普通提问可复用共享 KV 答案。AI 模式会将已完成的对话和引用保存在当前浏览器，可在「AI 历史」中恢复、关闭保存、删除单条或清空。最近 25 段对话各保留开头和最新轮次，最多 40 轮。
 - **SEO / GEO**：首页与「关于」页由 Worker 注入各自的 title、description、canonical、Open Graph 与 JSON-LD（`src/seo.ts`、`web/seo.ts`），搜索结果等 SPA 回退页保持 `noindex`；提供 `sitemap.xml`、`llms.txt` 并在 robots 里声明站点地图。
 - **热土账号登录**：右上角是 Google 风格的「登录」按钮 / 头像菜单，`/login` 是居中的 Google 风格登录卡片；点击后跳转热土统一身份，登录成功回到原页面，退出在头像菜单里。详见「热土账号登录」一节。
 - **Material Design 3**：整套颜色令牌由 `scripts/tokens.mjs` 从一个种子色（`#5b5ce2`）生成（TONAL_SPOT 方案，浅色与深色两套）；形状、层级、字体比例、状态层与动效都是 MD3 的写法。图标来自 Material Symbols，打包成内联路径，没有图标字体。
@@ -62,7 +62,7 @@ web/                     前端（Preact + Vite，无路由库）
   styles/                tokens.css（生成）、base.css、app.css
 deploy/vps/              部署到 VPS 的文件：gateway.mjs、settings.yml、systemd 用户服务、env 示例
 scripts/                 tokens.mjs（颜色令牌）、icons.mjs（图标）、headers.mjs（CSP 等响应头）、search-once.ts（命令行搜索）
-test/                    单元测试（node --test，模拟网络，86 个）
+test/                    单元测试（node --test，模拟网络）
 public/                  标志（v-mark.png、favicon.png、apple-touch-icon.png、icon-192/512.png）、manifest、robots.txt、_headers（生成）
 cloudflare.config.ts     Worker 的唯一配置：名称、域名、绑定、静态资源
 ```
@@ -108,13 +108,16 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 | `SUMMARY_MODEL` | 文本 | 语言模型名，默认 `deepseek-v4.1-flash` |
 | `SEARCH_RATE_LIMIT` | Rate Limit 绑定 | 每个 IP 每分钟 10 次 `/api/search`；`namespace` 必须是纯数字且在账号内唯一 |
 | `AI_RATE_LIMIT` | Rate Limit 绑定 | AI 模式更严：每个 IP 每分钟 8 次 AI 请求 |
+| `TURNSTILE_SITE_KEY`、`TURNSTILE_SECRET_KEY` | 密钥绑定 | 控制台中为站点创建的 Turnstile widget 的站点密钥和服务端密钥 |
+| `SEARCH_VERIFICATION_SECRET` | 密钥 | 独立生成的随机值，至少 32 字符，用于签发短期验证 Cookie |
+| `SEARCH_BURST_LIMIT`、`VERIFY_RATE_LIMIT`、`AUX_RATE_LIMIT` | Rate Limit 绑定 | 搜索突发、验证提交、联想词与媒体代理的独立限流 |
 | `ASSETS` | 静态资源绑定 | 由 `bindings.assets()` 提供，Worker 用它返回页面 |
 
 复制 `.dev.vars.example` 为 `.dev.vars`（已 gitignore）并填写；不要提交任何密钥。VPS 侧的密钥见 `deploy/vps/env.example`。
 
 ## 自动部署
 
-推送到 `main` 后由 GitHub Actions 自动部署（`.github/workflows/deploy.yml`）：依次运行 `pnpm typecheck`、`pnpm test`、`pnpm build`，再用项目内的 `cf` 执行 `cf deploy --prebuilt --secrets-file .dev.vars`。仓库 Secrets 需要 `CLOUDFLARE_API_TOKEN`（Workers Scripts/KV/D1/Routes 权限的受限令牌）、`SEARXNG_KEY`、`SUMMARY_API_KEY`、`RENGINE_TOKEN`、`TYPESAFE_API_KEY`（占位 `unset`）。也可以本地手动 `pnpm deploy`。
+推送到 `main` 后由 GitHub Actions 自动部署（`.github/workflows/deploy.yml`）：依次运行 `pnpm typecheck`、`pnpm test`、`pnpm build`，再用项目内的 `cf` 执行 `cf deploy --prebuilt --secrets-file .dev.vars`。仓库 Secrets 需要 `CLOUDFLARE_API_TOKEN`（Workers Scripts/KV/D1/Routes 权限的受限令牌）、`SEARXNG_KEY`、`SUMMARY_API_KEY`、`RENGINE_TOKEN`、`TURNSTILE_SITE_KEY`、`TURNSTILE_SECRET_KEY`、`SEARCH_VERIFICATION_SECRET`、`TYPESAFE_API_KEY`（占位 `unset`）。也可以本地手动 `pnpm deploy`。
 
 ## 热土账号登录
 
@@ -127,6 +130,18 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 5. 前端 `web/auth.ts` 维护会话状态：首页、结果页、AI 页和关于页右上角显示 Google 风格的「登录」胶囊或首字母头像（下拉显示姓名/邮箱与退出登录）；`/login` 是居中的 Google 风格登录卡片，已登录时显示账号并提供继续/退出。
 
 `/auth/*` 必须在 `cloudflare.config.ts` 的 `assets.runWorkerFirst` 中，否则会被 SPA 回退吞掉。
+
+AI 历史在当前浏览器按热土账号与访客分开管理。登录状态由 `/api/me` 确认，获取失败时暂停本地历史读写。退出后再次登录原账号可继续查看该浏览器保存的对话。同一浏览器的访客共用访客历史，使用公用设备时可关闭保存或清空历史。
+
+### 启用全站搜索验证
+
+1. 在 Cloudflare 创建 Managed Turnstile widget，并把正式搜索域名加入 widget 的域名设置。
+2. 在 GitHub Actions Secrets 或本地 `.dev.vars` 填写三项验证配置。签名密钥可用 `openssl rand -hex 32` 生成。
+3. 部署后在预发布环境验证普通搜索、短时突发触发、通过后继续，以及主要访问地区的组件加载。三项配置同时有效时启用验证。
+
+普通请求不加载 Turnstile 脚本。默认按 IP 检测，10 秒内超过 8 次搜索时触发验证。多人共用出口 IP 时可能一起达到阈值，可根据实际流量调整 `SEARCH_BURST_LIMIT`。访客和登录用户遵循相同规则。
+
+触发验证的搜索在访问上游和扣除 AI 额度前暂停，验证通过后重发原请求。通过状态保存在十分钟的同源 Cookie 里，各分类和 AI 追问通用。现有搜索和 AI 硬限额继续生效。联想词、图标和图片代理分别限制需要访问上游的请求，缓存命中照常返回。D1 的 `verification_tokens` 表只记录短期凭证摘要，防止重复兑换。
 
 ## 判官与 Jev 模型
 
@@ -174,7 +189,7 @@ Clef 是决策模型，只回答问题，不写正文：它在 `inferIntent` 里
   - `summary` 用 `[n]` 内嵌引用，`bullets[].cites` 用编号；编号对应提示词里给出的 1..8 条来源。模型**不写网址**，Worker 把编号映射回真实结果行，越界编号直接丢掉——这样编不出假链接。
   - **Markdown 与代码块**：提示词允许在字符串里使用 Markdown（粗体、斜体、行内代码、``` 代码块、标题、列表），要求不输出 HTML 并把换行/引号编码进 JSON；`normaliseCitations` 不会把代码块或行内代码里的 `[n]` 当引用；前端 `web/components/AiParts.tsx` 用纯 VDOM 的轻量 Markdown 渲染器渲染（**不注入 HTML**，链接只接受 http/https），代码块横向滚动。
   - 落地答案（`AiAnswer`）带 `version`、`prompt`、`mode`、`heading`、`summary`、`sections`、`sources`、`model`、`generatedAt`。
-- **复用**：KV 的 key 由格式版本、提示词版本、界面语言、时间窗、模式、规范化查询和历史哈希组成。命中直接返回（`cached: true`），不再调用模型、不占每日额度；TTL 按时间窗 6 小时 ~ 7 天。
+- **复用**：共享 KV 的 key 由格式版本、提示词版本、界面语言、时间窗、模式和规范化查询组成。命中直接返回（`cached: true`），无需再次生成；TTL 按时间窗为 6 小时到 7 天。带对话历史的追问及使用高级筛选的答案跳过共享答案缓存。
 - **防滥用**：`/api/search` 每 IP 每分钟 10 次（近似边缘限流）；AI 模式另有 `AI_RATE_LIMIT`（每分钟 8 次/IP）和 D1 原子计数（`src/ai/limits.ts`）：每次 AI 模式的提问或追问都计入**每 IP 每日 10 次对话**（含命中缓存的轮次），同一 IP 每分钟最多 8 次；未命中缓存的生成再受每 IP 每日 10 次（完整）/ 20 次（概览）与全站每日 200 次上限约束；超限返回 `reason:"limited"`，页面友好提示，普通搜索不受影响。上下文总长上限 100,000 字符，单次输出设上限。
 - **答案来源**：取已打分结果里的文本页（web/news/paper/code/reference/discussion），按相关性排序、去重、每站最多 2 条，最多 8 条。模型失败或来源不足时页面如实提示，不影响普通结果。
 
@@ -245,8 +260,8 @@ pnpm test
 ## 隐私
 
 - Workers 的可观测性关闭了逐次请求日志（`invocationLogs: false`），并抹去请求 URL 里的查询词（`redactQueryString: true`）。
-- 查询只短暂存在于内存与边缘缓存（同一来源同一查询的结果缓存 6 小时，近期时间窗口的缓存更短），用于加速重复搜索；没有用户画像。AI 限额用 D1 存按 IP 哈希的每日/每分钟计数与全站生成计数（不存原始 IP），AI 答案存 KV 供跨用户复用。登录是可选的：使用热土账号时只保存一个 HMAC 签名的会话 Cookie（不保存密码，用户 access_token 不落盘），退出即清除。
-- 前端不加载任何第三方脚本、字体或分析工具；主题与语言偏好只存在浏览器 `localStorage`。
+- 搜索使用内存与边缘缓存加速重复查询；AI 限额用 D1 存按 IP 哈希的每日/每分钟计数与全站生成计数（不存原始 IP），短期人机验证凭证只存摘要；AI 答案存 KV 供跨用户复用。登录是可选的：使用热土账号时只保存一个 HMAC 签名的 HttpOnly 会话 Cookie（不保存密码，用户 access_token 不落盘），退出即清除。
+- 主题、语言偏好和 AI 对话历史保存在浏览器 `localStorage`（历史可按访客与热土账号分开，可关闭、删除或清空）；前端不加载任何第三方脚本，只有触发人机验证时才加载 Cloudflare Turnstile 脚本。
 
 ## 已知限制
 

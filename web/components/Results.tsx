@@ -1,4 +1,5 @@
 import { Fragment } from "preact";
+import { MAX_PAGE } from "../../src/api/search-protocol.ts";
 import { useMemo, useState } from "preact/hooks";
 import { Icon } from "./Icon.tsx";
 import { AccountMenu } from "./AccountMenu.tsx";
@@ -26,7 +27,6 @@ import type { SourceId } from "../../src/search/sources.ts";
 const STRIP_AFTER = 3;
 const HEADLINES_IN_ALL = 3;
 const VIDEOS_IN_ALL = 4;
-const MAX_PAGE = 5;
 
 const SILENT: Record<string, MessageKey> = {
 	blocked: "lane.silent.blocked",
@@ -72,12 +72,13 @@ function ResultsPage({ params }: { params: SearchParams }) {
 		: undefined;
 
 	const pageHref = (page: number) => searchHref({ ...params, page });
+	const more = params.page < MAX_PAGE && (state.more ?? all.length >= 8);
 
 	return (
 		<div class="page">
 			<header class="topbar">
 				<Wordmark />
-				<SearchBox size="small" query={params.q} scope={{ vertical: params.vertical, window: params.window, sources: params.sources }} />
+				<SearchBox size="small" query={params.q} scope={{ vertical: params.vertical, window: params.window, sources: params.sources, safe: params.safe, from: params.from, to: params.to }} />
 				<div class="topbar-actions">
 					<SettingsMenu />
 					<AccountMenu />
@@ -108,7 +109,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 					{state.failure ? (
 						<div class="empty" role="alert">
 							<Icon name="error" size={40} />
-							<h2 class="empty-title">{t(state.failure.kind === "rate" ? "status.error.rate" : state.failure.kind === "server" ? "status.error.server" : "status.error.network")}</h2>
+							<h2 class="empty-title">{t(`status.error.${state.failure.kind}`)}</h2>
 							<button type="button" class="button button-filled" onClick={() => setAttempt((count) => count + 1)}>
 								<Icon name="refresh" size={18} />
 								{t("status.retry")}
@@ -142,7 +143,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 								<section class="result-section" aria-label={t("section.news")}>
 									<header class="section-head">
 										<h2 class="section-title">{t("section.news")}</h2>
-										<a {...follow(searchHref({ q: params.q, vertical: "news", window: params.window }))} class="text-button">
+										<a {...follow(searchHref({ ...params, vertical: "news", page: 1, sources: [] }))} class="text-button">
 											{t("results.more")}
 											<Icon name="chevron_right" size={18} />
 										</a>
@@ -160,7 +161,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 									<section aria-label={t("section.images")}>
 										<header class="section-head">
 											<h2 class="section-title">{t("section.images")}</h2>
-											<a {...follow(searchHref({ q: params.q, vertical: "images", window: params.window }))} class="text-button">
+											<a {...follow(searchHref({ ...params, vertical: "images", page: 1, sources: [] }))} class="text-button">
 												{t("results.more")}
 												<Icon name="chevron_right" size={18} />
 											</a>
@@ -176,7 +177,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 								<section class="result-section" aria-label={t("section.videos")}>
 									<header class="section-head">
 										<h2 class="section-title">{t("section.videos")}</h2>
-										<a {...follow(searchHref({ q: params.q, vertical: "videos", window: params.window }))} class="text-button">
+										<a {...follow(searchHref({ ...params, vertical: "videos", page: 1, sources: [] }))} class="text-button">
 											{t("results.more")}
 											<Icon name="chevron_right" size={18} />
 										</a>
@@ -200,7 +201,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 							<ul class="chips">
 								{state.suggestions.map((suggestion) => (
 									<li key={suggestion}>
-										<a {...follow(searchHref({ q: suggestion, vertical: params.vertical, window: params.window }))} class="chip chip-outline">
+										<a {...follow(searchHref({ ...params, q: suggestion, page: 1 }))} class="chip chip-outline">
 											<Icon name="search" size={16} />
 											<span>{suggestion}</span>
 										</a>
@@ -226,7 +227,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 						</div>
 					)}
 
-					{finished && (params.page > 1 || all.length >= 8) && (
+					{finished && (params.page > 1 || more) && (
 						<nav class="pager" aria-label={t("app.name")}>
 							{params.page > 1 ? (
 								<a {...follow(pageHref(params.page - 1))} class="pager-link" aria-label={t("pager.previous")}>
@@ -237,7 +238,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 								<span class="pager-spacer" />
 							)}
 							<ol class="pager-pages">
-								{Array.from({ length: MAX_PAGE }, (_, index) => index + 1)
+								{Array.from({ length: params.page + Number(more) }, (_, index) => index + 1)
 									.filter((page) => Math.abs(page - params.page) <= 2)
 									.map((page) => (
 										<li key={page}>
@@ -252,7 +253,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 										</li>
 									))}
 							</ol>
-							{params.page < MAX_PAGE ? (
+							{more ? (
 								<a {...follow(pageHref(params.page + 1))} class="pager-link" aria-label={t("pager.next")}>
 									<span>{t("pager.next")}</span>
 									<Icon name="chevron_right" size={20} />

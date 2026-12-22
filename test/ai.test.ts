@@ -214,11 +214,13 @@ test("AI answers are generated once, then reused from the cache", async (t) => {
   assert.equal(calls, 2);
 });
 
-test("follow-ups carry conversation history and are cached separately", async (t) => {
+test("follow-ups carry conversation history without sharing or reusing cached answers", async (t) => {
   let calls = 0;
+  const prompts: string[] = [];
   const original = globalThis.fetch;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (_, init) => {
     calls += 1;
+    prompts.push(String(init?.body));
     return new Response(
       JSON.stringify({ choices: [{ message: { content: '{"heading":"Head","summary":"A [1] and [2] and [3].","sections":[]}' } }] }),
       { status: 200 },
@@ -234,9 +236,11 @@ test("follow-ups carry conversation history and are cached separately", async (t
   await service.full(base);
   assert.equal(calls, 1);
   const followUp = { ...base, query: "when was it founded", history: [{ q: "what is X", a: "X is a company [1]." }] };
-  await service.full(followUp);
-  await service.full(followUp);
-  assert.equal(calls, 2);
+  assert.ok((await service.full(followUp)).answer);
+  assert.ok((await service.full(followUp)).answer);
+  assert.equal(calls, 3);
+  assert.match(prompts[2]!, /X is a company/);
+  assert.equal((await service.full(base)).answer?.cached, true);
 });
 
 test("uncached conversations are capped per client each day", async (t) => {

@@ -3,11 +3,13 @@
  * bookmarked, shared and reloaded, and the back button works for free.
  */
 import type { TargetedMouseEvent } from "preact";
+import { MAX_PAGE } from "../src/api/search-protocol.ts";
+import { isCalendarDate, type DateRange } from "../src/search/constraints.ts";
 import { isSourceId, isTabId, isWindowId, type SourceId, type VerticalId, type WindowId } from "../src/search/sources.ts";
 import type { SortMode } from "../src/search/rank.ts";
 import { createStore } from "./store.ts";
 
-export interface SearchParams {
+export interface SearchParams extends DateRange {
 	q: string;
 	/** `ai` is the AI tab (a full written answer); `all` lets the judge choose sources. */
 	vertical: VerticalId | "ai";
@@ -17,11 +19,13 @@ export interface SearchParams {
 	sources: SourceId[];
 	page: number;
 	sort: SortMode;
+	safe?: 0 | 1 | 2;
+	conversationId?: string;
 }
 
 export type Route = { name: "home" } | { name: "about" } | { name: "login" } | { name: "search"; params: SearchParams };
 
-const MAX_PAGE = 5;
+const CONVERSATION_ID = /^[0-9a-f-]{36}$/;
 
 function parseRoute(): Route {
 	const { pathname, search } = window.location;
@@ -33,6 +37,11 @@ function parseRoute(): Route {
 	const vertical = params.get("v") ?? "all";
 	const windowParam = params.get("w");
 	const sort = params.get("o");
+	const safe = params.get("safe");
+	const from = params.get("from");
+	const to = params.get("to");
+	const ordered = !isCalendarDate(from) || !isCalendarDate(to) || from <= to;
+	const conversationId = params.get("c");
 	return {
 		name: "search",
 		params: {
@@ -48,33 +57,42 @@ function parseRoute(): Route {
 			],
 			page: Math.min(MAX_PAGE, Math.max(1, Number.parseInt(params.get("p") ?? "1", 10) || 1)),
 			sort: sort === "newest" ? "newest" : "best",
+			safe: safe === "2" ? 2 : safe === "1" ? 1 : undefined,
+			from: ordered && isCalendarDate(from) ? from : undefined,
+			to: ordered && isCalendarDate(to) ? to : undefined,
+			conversationId: vertical === "ai" && conversationId && CONVERSATION_ID.test(conversationId) ? conversationId : undefined,
 		},
 	};
 }
 
 /** The address of a search; what is left out takes its default. */
 export function searchHref(params: Partial<SearchParams> & { q: string }): string {
+	// Saved threads are local. Keep their original question out of login redirects and browser history.
+	if (params.vertical === "ai" && params.conversationId) return `/search?v=ai&c=${encodeURIComponent(params.conversationId)}`;
 	const query = new URLSearchParams({ q: params.q });
 	if (params.vertical && params.vertical !== "all") query.set("v", params.vertical);
 	if (params.window && params.window !== "any") query.set("w", params.window);
 	if (params.sources && params.sources.length > 0) query.set("s", params.sources.join(","));
 	if (params.page && params.page > 1) query.set("p", String(params.page));
 	if (params.sort === "newest") query.set("o", "newest");
+	if (params.safe) query.set("safe", String(params.safe));
+	if (params.from) query.set("from", params.from);
+	if (params.to) query.set("to", params.to);
 	return `/search?${query}`;
 }
 
 /** What identifies a search to the server: everything but the sort order. */
 export function searchKey(params: SearchParams): string {
-	return searchHref({ q: params.q, vertical: params.vertical, window: params.window, sources: params.sources, page: params.page });
+	return searchHref({ ...params, sort: "best" });
 }
 
 export const route = createStore<Route>(parseRoute());
 
 /** Goes to an address inside the app without reloading the page. */
-export function navigate(href: string, { replace = false }: { replace?: boolean } = {}): void {
+export function navigate(href: string, { replace = false, keepScroll = false }: { replace?: boolean; keepScroll?: boolean } = {}): void {
 	window.history[replace ? "replaceState" : "pushState"](null, "", href);
 	route.set(parseRoute());
-	window.scrollTo(0, 0);
+	if (!keepScroll) window.scrollTo(0, 0);
 }
 
 window.addEventListener("popstate", () => route.set(parseRoute()));

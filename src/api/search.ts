@@ -11,6 +11,7 @@ import { SOURCES, sourceAvailable } from "../search/sources.ts";
 import { queryLanguage } from "../search/language.ts";
 import { clientIp, json, languageTag, requestSite, searxngConfig } from "./http.ts";
 import { ValidationError, validateSearchRequest } from "./validate.ts";
+import { searchVerification } from "./verification.ts";
 
 /** Overall deadline; engines and the streamed answer model share it. */
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -29,6 +30,9 @@ export async function handleSearch(request: Request): Promise<Response> {
 		const message = error instanceof ValidationError ? error.message : "Invalid JSON body";
 		return json(400, { error: "bad_request", message });
 	}
+
+	const challenge = await searchVerification(request, env);
+	if (challenge) return challenge;
 
 	const aiMode = body.vertical === "ai";
 	const address = clientIp(request);
@@ -80,6 +84,8 @@ export async function handleSearch(request: Request): Promise<Response> {
 		clientId,
 		page: body.page,
 		safeSearch: body.safe,
+		from: body.from,
+		to: body.to,
 		...(aiMode ? { ai: true } : {}),
 	};
 	const ai = createAiService(env, aiCache, limits);
@@ -92,7 +98,7 @@ export async function handleSearch(request: Request): Promise<Response> {
 			.map((option) => option.id)
 			.join(","),
 	);
-	const deps = { judge, searxng: searxngConfig(), cache, ...(ai ? { ai } : {}) };
+	const deps = { judge, searxng: searxngConfig(env), cache, ...(ai ? { ai } : {}) };
 
 	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
 	const encoder = new TextEncoder();
@@ -126,7 +132,7 @@ export async function handleSearch(request: Request): Promise<Response> {
 
 /** GET /api/config: what this deployment can do, without any credentials. */
 export async function handleConfig(): Promise<Response> {
-	const searxng = searxngConfig();
+	const searxng = searxngConfig(env);
 	const config = judgeConfig(env);
 	return json(
 		200,

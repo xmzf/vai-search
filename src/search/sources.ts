@@ -61,6 +61,8 @@ export interface Source {
 	defaultOn: boolean;
 	/** False for engines that cannot limit results to a time window. */
 	timeFilter: boolean;
+	/** The configured engine forwards SearXNG's explicit-content setting. */
+	safeSearch?: true;
 	/** Wants the bare name of the thing asked about (catalogue lookups). */
 	entityQuery?: boolean;
 	home: string;
@@ -106,6 +108,7 @@ export const SOURCES: readonly Source[] = [
 		sxng: ["duckduckgo"],
 		defaultOn: true,
 		timeFilter: true,
+		safeSearch: true,
 		home: "https://duckduckgo.com",
 		description: "DuckDuckGo web results: news sites, blogs, documentation, anything on the open web",
 		ask: GENERAL_ASK,
@@ -120,6 +123,7 @@ export const SOURCES: readonly Source[] = [
 		sxng: ["brave"],
 		defaultOn: true,
 		timeFilter: true,
+		safeSearch: true,
 		home: "https://search.brave.com",
 		description: "Brave Search web results: a second, independent index of the open web",
 		ask: GENERAL_ASK,
@@ -223,6 +227,7 @@ export const SOURCES: readonly Source[] = [
 		sxng: ["duckduckgo news"],
 		defaultOn: false,
 		timeFilter: false,
+		safeSearch: true,
 		home: "https://duckduckgo.com",
 		description: "News reports and press coverage from DuckDuckGo News",
 		ask: {
@@ -243,6 +248,7 @@ export const SOURCES: readonly Source[] = [
 		sxng: ["bing images"],
 		defaultOn: true,
 		timeFilter: false,
+		safeSearch: true,
 		entityQuery: true,
 		home: "https://www.bing.com/images",
 		description: "Images and photos from Bing Images",
@@ -320,6 +326,7 @@ export const SOURCES: readonly Source[] = [
 		sxng: ["bing videos"],
 		defaultOn: true,
 		timeFilter: true,
+		safeSearch: true,
 		home: "https://www.bing.com/videos",
 		description: "Videos from many sites via Bing Videos",
 		ask: {
@@ -338,6 +345,7 @@ export const SOURCES: readonly Source[] = [
 		sxng: ["duckduckgo videos"],
 		defaultOn: false,
 		timeFilter: false,
+		safeSearch: true,
 		home: "https://duckduckgo.com",
 		description: "Videos from many sites via DuckDuckGo Video",
 		ask: {

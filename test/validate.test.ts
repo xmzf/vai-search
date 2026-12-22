@@ -38,6 +38,16 @@ test("unknown tabs, windows, pages and safety levels are rejected", () => {
 	assert.throws(() => validateSearchRequest({ q: "a", s: Array(30).fill("yahoo") }), /s must contain/);
 });
 
+test("both pagination parameters are accepted and explicit dates must form a valid range", () => {
+	assert.equal(validateSearchRequest({ q: "a", p: 3 }).page, 3);
+	assert.equal(validateSearchRequest({ q: "a", p: 3, page: 2 }).page, 2);
+	assert.deepEqual(validateSearchRequest({ q: "a", from: "2024-02-29", to: "2024-03-01" }), {
+		q: "a", from: "2024-02-29", to: "2024-03-01",
+	});
+	assert.throws(() => validateSearchRequest({ q: "a", from: "2025-02-29" }), /from must be a date/);
+	assert.throws(() => validateSearchRequest({ q: "a", from: "2025-03-01", to: "2025-02-01" }), /from must be on or before to/);
+});
+
 test("fields with the wrong shape are dropped rather than trusted", () => {
 	// An unknown tab is an error, but a language that is not shaped like a tag is simply ignored.
 	assert.deepEqual(validateSearchRequest({ q: "a", lang: "en<script>" }), { q: "a" });

@@ -79,6 +79,22 @@ export default defineConfig({
 				namespace: "2026122101",
 				simple: { limit: 8, period: 60 },
 			}),
+			// Turnstile loads only when a search exceeds the separate burst threshold.
+			TURNSTILE_SITE_KEY: bindings.secret(),
+			TURNSTILE_SECRET_KEY: bindings.secret(),
+			SEARCH_VERIFICATION_SECRET: bindings.secret(),
+			SEARCH_BURST_LIMIT: bindings.rateLimit({
+				namespace: "2026122102",
+				simple: { limit: 8, period: 10 },
+			}),
+			VERIFY_RATE_LIMIT: bindings.rateLimit({
+				namespace: "2026122103",
+				simple: { limit: 12, period: 60 },
+			}),
+			AUX_RATE_LIMIT: bindings.rateLimit({
+				namespace: "2026122104",
+				simple: { limit: 120, period: 60 },
+			}),
 		},
 	},
 });

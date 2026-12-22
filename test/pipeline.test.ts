@@ -187,6 +187,35 @@ test("a time window drops rows that are provably older, and tells the engine abo
 	);
 });
 
+test("page and safe search reach the engine and unsupported sources stay excluded", async (t) => {
+	const calls = mockFetch(t, backend());
+	const out = await runSearch(deps(), { request: QUERY, page: 2, safeSearch: 2, sources: ["duckduckgo", "yahoo"] });
+	assert.deepEqual(out.sources, ["duckduckgo"]);
+	assert.equal(to(calls, "/relay").length, 0);
+	assert.equal(to(calls, "/search")[0]?.url.searchParams.get("pageno"), "2");
+	assert.equal(to(calls, "/search")[0]?.url.searchParams.get("safesearch"), "2");
+	assert.deepEqual(out.meta.unavailable, ["yahoo"]);
+});
+
+test("search operators and dates constrain streamed results even if engines return loose matches", async (t) => {
+	const hit = { ...ON_TOPIC, url: "https://docs.example.org/guide.PDF?ref=1", title: "Worker rate limits", publishedDate: "2026-12-19T10:00:00Z" };
+	const calls = mockFetch(t, backend({
+		duckduckgo: [
+			hit,
+			{ ...hit, url: "https://notexample.org/guide.pdf" },
+			{ ...hit, url: "https://docs.example.org/undated.pdf", publishedDate: undefined },
+			{ ...hit, url: "https://docs.example.org/guide.html" },
+			{ ...hit, url: "https://docs.example.org/archived.pdf", title: "Archived worker rate limits" },
+			{ ...hit, url: "https://docs.example.org/missing-phrase.pdf", title: "Reference" },
+			{ ...hit, url: "https://docs.example.org/old.pdf", publishedDate: "2026-12-17" },
+		],
+	}));
+	const query = '"worker rate limits" -archived site:example.org filetype:pdf';
+	const out = await runSearch(deps(), { request: query, from: "2026-12-18", to: "2026-12-19", sources: ["duckduckgo"] });
+	assert.equal(to(calls, "/search")[0]?.url.searchParams.get("q"), query);
+	assert.deepEqual(out.items.map((row) => row.url), [hit.url]);
+});
+
 test("the stream tells the intent first, rows as each source answers, and done last", async (t) => {
 	mockFetch(t, backend());
 	const events: SearchEvent[] = [];

@@ -17,6 +17,7 @@ import type { AiOutcome, AiService } from "./ai/service.ts";
 import type { PromptHistory } from "./ai/prompt.ts";
 import { laneCache, once, type LaneCache } from "./search/cache.ts";
 import { searchDirect } from "./search/direct.ts";
+import { hasOperators, resultFilter, searchConstraints, type DateRange } from "./search/constraints.ts";
 import { freshnessScore, isStale, publication } from "./search/freshness.ts";
 import { mergeItems } from "./search/merge.ts";
 import type { RankedItem } from "./search/rank.ts";
@@ -37,8 +38,9 @@ import {
 } from "./search/sources.ts";
 import { hostOf } from "./search/text.ts";
 import { engineError, type EngineError, type EngineQuery, type RawResult } from "./search/types.ts";
+import { MAX_PAGE } from "./api/search-protocol.ts";
 
-export interface SearchInput {
+export interface SearchInput extends DateRange {
 	request: string;
 	/** `all` lets the judge choose; a tab searches that tab's sources. */
 	vertical?: string;
@@ -136,6 +138,8 @@ export interface MetaEvent {
 export interface DoneEvent {
 	type: "done";
 	totalMs: number;
+	/** At least one engine returned a full page and can be asked for another. */
+	more?: boolean;
 }
 
 /** One streaming snapshot of an answer that is still being written. */
@@ -199,7 +203,11 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	// runs on the previous question plus the follow-up, while the answer prompt
 	// still sees the follow-up alone and the conversation history.
 	const previous = input.history && input.history.length > 0 ? input.history[input.history.length - 1]!.q.trim() : "";
-	const retrievalRequest = previous !== "" ? `${previous} ${request}` : request;
+	const operators = searchConstraints(request);
+	const constrained = hasOperators(operators);
+	const previousTerms = previous ? searchConstraints(previous).terms : "";
+	const retrievalRequest = [previousTerms, operators.terms].filter(Boolean).join(" ");
+	const includeResult = resultFilter(operators, input);
 	const candidates = buildCandidates(retrievalRequest);
 	const language = input.language ?? "auto";
 	const page = Math.max(1, input.page ?? 1);
@@ -211,8 +219,8 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	// "all" tab asks the judge which ones to use.
 	const chooseSources = vertical === "all" && !(input.sources && input.sources.length > 0);
 	const intent = await deps.judge.inferIntent({ request: retrievalRequest, candidates, now, chooseSources }, signal);
-	const window = input.window ?? intent.window.choice ?? DEFAULT_WINDOW;
-	const wantsOverview = Boolean(deps.ai && !input.ai && vertical === "all" && intent.overview >= OVERVIEW_THRESHOLD);
+	const window = input.from || input.to ? "any" : input.window ?? intent.window.choice ?? DEFAULT_WINDOW;
+	const wantsOverview = Boolean(deps.ai && !input.ai && page === 1 && vertical === "all" && intent.overview >= OVERVIEW_THRESHOLD);
 
 	// 2. Choose sources: explicit choice, then the tab, then the judge.
 	let chosen: SourceId[];
@@ -226,7 +234,13 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 		const wanted = SOURCE_IDS.filter((id) => intent.sources[id] >= SOURCE_PROB_THRESHOLD);
 		chosen = wanted.length > 0 ? wanted : [...DEFAULT_SOURCE_IDS];
 	}
-	const available = chosen.filter((id) => sourceAvailable(sourceById(id), Boolean(deps.searxng)));
+	if (safeSearch !== 0 && !input.sources?.length && !chosen.some((id) => sourceById(id).safeSearch)) {
+		chosen = sourcesOf(vertical === "all" ? "web" : vertical).filter((source) => source.safeSearch).map((source) => source.id);
+	}
+	const available = chosen.filter((id) => {
+		const source = sourceById(id);
+		return sourceAvailable(source, Boolean(deps.searxng)) && (safeSearch === 0 || Boolean(source.safeSearch));
+	});
 	const unavailable = chosen.filter((id) => !available.includes(id));
 	chosen = available;
 	const win = windowById(window);
@@ -240,6 +254,12 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	const intentQuery = candidates[intent.query.index];
 	const entityQuery = candidates[intent.entity.index] ?? intentQuery;
 	for (const source of chosen) {
+		const supportsOperators = source === "duckduckgo" || source === "brave";
+		if (constrained && supportsOperators) {
+			queries[source] = [previousTerms, request].filter(Boolean).join(" ");
+			queryFrom[source] = "request";
+			continue;
+		}
 		const span = spans.queries[source];
 		const picked = sourceById(source).entityQuery ? entityQuery : intentQuery;
 		queries[source] = span ?? picked ?? retrievalRequest;
@@ -281,6 +301,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 	}
 
 	const found: FoundEvent[] = [];
+	let more = false;
 	let wake: (() => void) | null = null;
 	const announce = (event: FoundEvent) => {
 		found.push(event);
@@ -314,6 +335,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 			};
 		}
 		const searchMs = Math.round(performance.now() - t0);
+		if (page < MAX_PAGE && output.items.length >= engineQuery.maxResults) more = true;
 
 		// Split the rows by the source whose engine returned them.
 		const bySource = new Map<SourceId, RankedItem[]>();
@@ -327,6 +349,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 			if (!source) continue;
 			const list = bySource.get(source);
 			if (!list) continue;
+			if (!includeResult(raw)) continue;
 			const age = publication(raw.publishedAt, now.getTime());
 			if (isStale(age, maxAge)) {
 				staleCount.set(source, (staleCount.get(source) ?? 0) + 1); // maxAge is Infinity for 'any'
@@ -399,7 +422,11 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 			const error = failure ?? (engineFailed ? { reason: "blocked" as const, message: `${definition.label} did not answer` } : undefined);
 			return { type: "lane", source, items, stale: staleCount.get(source) ?? 0, searchMs, scoreMs, ...(error ? { error } : {}) } satisfies LaneEvent;
 		});
-		return { key: lane.id, events, meta: output.meta };
+		const meta = !constrained && !input.from && !input.to ? output.meta : {
+			...output.meta,
+			infobox: output.meta.infobox.filter((box) => events.some((event) => event.items.some((item) => item.url === box.url))),
+		};
+		return { key: lane.id, events, meta };
 	};
 
 	const meta: MetaEvent = { type: "meta", corrections: [], suggestions: [], infobox: [], failed: [], unavailable };
@@ -428,8 +455,10 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 					}
 				}
 			}
-			if (next.meta.corrections.length > 0) meta.corrections.push(...next.meta.corrections);
-			if (next.meta.suggestions.length > 0) meta.suggestions.push(...next.meta.suggestions);
+			if (!constrained) {
+				meta.corrections.push(...next.meta.corrections);
+				meta.suggestions.push(...next.meta.suggestions);
+			}
 			if (next.meta.infobox.length > 0) meta.infobox.push(...next.meta.infobox);
 		}
 	}
@@ -443,6 +472,7 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 		language: input.replyLanguage ?? language,
 		window,
 		items: collected,
+		cacheable: !constrained && !input.from && !input.to && !input.sources?.length && safeSearch === 0,
 		...(input.clientId ? { clientId: input.clientId } : {}),
 		...(input.history && input.history.length > 0 ? { history: input.history } : {}),
 	};
@@ -461,11 +491,11 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 			}
 		}
 		yield outcome.answer ? { type: "ai", mode: "full", answer: outcome.answer } : { type: "ai", mode: "full", reason: outcome.reason ?? "failed" };
-		yield { type: "done", totalMs: Math.round(performance.now() - started) };
+		yield { type: "done", totalMs: Math.round(performance.now() - started), more };
 		return;
 	}
 
-	yield { type: "done", totalMs: Math.round(performance.now() - started) };
+	yield { type: "done", totalMs: Math.round(performance.now() - started), more };
 
 	// The "all" tab: results are already on screen; an overview streams in after.
 	if (wantsOverview && deps.ai) {

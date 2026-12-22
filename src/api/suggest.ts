@@ -4,10 +4,11 @@
  * Google's suggest endpoint answers first: it is the best at Chinese and it
  * costs the shared VPS nothing. The VPS answers when Google does not.
  */
+import { env } from "cloudflare:workers";
 import { once, type LaneCache } from "../search/cache.ts";
 import { BROWSER_UA, fetchJson } from "../search/fetch.ts";
 import { queryLanguage } from "../search/language.ts";
-import { json, languageTag, requestSite, searxngConfig } from "./http.ts";
+import { json, languageTag, limitAuxiliary, requestSite, searxngConfig } from "./http.ts";
 
 const MAX_LENGTH = 100;
 const MAX_SUGGESTIONS = 8;
@@ -42,7 +43,7 @@ async function fromGoogle(query: string, language: string, signal: AbortSignal):
 }
 
 async function fromSearxng(query: string, language: string, signal: AbortSignal): Promise<string[]> {
-	const config = searxngConfig();
+	const config = searxngConfig(env);
 	if (!config) return [];
 	const url = new URL("/autocompleter", config.url);
 	url.searchParams.set("q", query);
@@ -67,6 +68,9 @@ export async function handleSuggest(request: Request, url: URL, cache: LaneCache
 			// A corrupt entry is a miss.
 		}
 	}
+
+	const limited = await limitAuxiliary(request, env.AUX_RATE_LIMIT, "suggest");
+	if (limited) return limited;
 
 	// Not tied to this request: callers that arrive meanwhile share the work,
 	// and a finished lookup fills the cache even if its first asker left.

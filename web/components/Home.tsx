@@ -1,4 +1,5 @@
 import { Icon } from "./Icon.tsx";
+import { AiHistory } from "./AiHistory.tsx";
 import { AccountMenu } from "./AccountMenu.tsx";
 import { Footer } from "./Footer.tsx";
 import { SearchBox } from "./SearchBox.tsx";
@@ -12,7 +13,7 @@ function switchTheme() {
 	setTheme(dark ? "light" : "dark");
 }
 
-export function Home() {
+export function Home({ ai = false }: { ai?: boolean }) {
 	const t = useT();
 	return (
 		<div class="home">
@@ -20,6 +21,7 @@ export function Home() {
 				<a {...follow("/about")} class="text-button">
 					{t("footer.about")}
 				</a>
+				<AiHistory />
 				<button type="button" class="icon-button theme-switch" onClick={switchTheme}>
 					<span class="to-dark" title={t("theme.dark")}>
 						<Icon name="dark_mode" size={22} />
@@ -37,7 +39,7 @@ export function Home() {
 				<h1 class="home-title">
 					<Wordmark />
 				</h1>
-				<SearchBox size="large" query="" />
+				<SearchBox size="large" query="" initialMode={ai ? "ai" : "all"} />
 			</main>
 			<Footer home />
 		</div>

@@ -10,6 +10,8 @@ export interface SessionUser {
 export interface AuthState {
 	loaded: boolean;
 	user: SessionUser | null;
+	/** Absent until the Worker confirms either a guest or an account. */
+	historyScope?: string;
 }
 
 export const auth = createStore<AuthState>({ loaded: false, user: null });
@@ -27,23 +29,47 @@ export function loginHref(next: string): string {
 	return `/auth/login?next=${encodeURIComponent(next)}`;
 }
 
-/** Asks the Worker who is signed in; a failure simply means "not signed in". */
-export async function loadSession(): Promise<void> {
+let sessionRequest = 0;
+const channel = typeof window !== "undefined" && typeof BroadcastChannel === "function" ? new BroadcastChannel("vai-session") : undefined;
+
+// sub can be an email. Keep raw account information out of storage keys.
+async function accountScope(sub: string): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sub));
+	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export async function loadSession(announce = true): Promise<void> {
+	const request = ++sessionRequest;
 	try {
-		const response = await fetch("/api/me", { headers: { accept: "application/json" }, credentials: "same-origin" });
+		const response = await fetch("/api/me", {
+			headers: { accept: "application/json" }, credentials: "same-origin", signal: AbortSignal.timeout(6_000),
+		});
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
 		const body = (await response.json()) as { authenticated?: boolean; user?: SessionUser | null };
-		auth.set({ loaded: true, user: body.authenticated && body.user ? body.user : null });
+		if (body.authenticated !== false && !(body.authenticated === true && body.user?.sub)) throw new Error("Invalid session");
+		const user = body.authenticated ? body.user! : null;
+		const historyScope = user ? await accountScope(user.sub) : "guest";
+		if (request !== sessionRequest) return;
+		auth.set({ loaded: true, user, historyScope });
+		if (announce) channel?.postMessage(historyScope);
 	} catch {
-		auth.set({ loaded: true, user: null });
+		if (request === sessionRequest) auth.set({ loaded: true, user: null });
 	}
 }
 
+channel?.addEventListener("message", (event) => {
+	if (event.data !== auth.get().historyScope) void loadSession(false);
+});
+
 export async function signOut(): Promise<void> {
+	const request = ++sessionRequest;
 	try {
-		await fetch("/auth/logout", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" } });
+		const response = await fetch("/auth/logout", { method: "POST", credentials: "same-origin", headers: { accept: "application/json" } });
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		if (request !== sessionRequest) return;
+		auth.set({ loaded: true, user: null, historyScope: "guest" });
+		channel?.postMessage("guest");
 	} catch {
-		// The cookie may still be there; the next page load will tell the truth.
+		if (request === sessionRequest) await loadSession();
 	}
-	auth.set({ loaded: true, user: null });
 }
