@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 /** Icons the interface uses, by the name they are imported under. */
 export const ICONS = [
+	"account_circle",
 	"account_tree",
 	"arrow_back",
 	"arrow_forward",
@@ -35,6 +36,8 @@ export const ICONS = [
 	"keyboard_arrow_down",
 	"language",
 	"light_mode",
+	"login",
+	"logout",
 	"movie",
 	"news",
 	"north_east",

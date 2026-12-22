@@ -14,7 +14,7 @@ import type { AiAnswer, PartialAnswer } from "../../src/ai/answer.ts";
 export function AiOverview({ state, params }: { state: SearchState; params: SearchParams }) {
 	if (params.vertical !== "all" || state.failure) return null;
 	const finalAnswer = state.ai?.mode === "overview" ? state.ai.answer : undefined;
-	const aiHref = searchHref({ q: params.q, vertical: "ai", window: params.window, sources: params.sources });
+	const aiHref = searchHref({ ...params, vertical: "ai", page: 1 });
 	if (finalAnswer) return <OverviewCard answer={finalAnswer} aiHref={aiHref} />;
 	const partial = state.aiPartial?.mode === "overview" ? state.aiPartial.answer : undefined;
 	if (partial && (partial.heading !== "" || partial.summary !== "")) {

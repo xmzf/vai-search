@@ -24,10 +24,10 @@ export default defineConfig({
 		// the assets through the ASSETS binding below.
 		assets: {
 			notFoundHandling: "single-page-application",
-			// Public pages need Worker-generated metadata; /api/* and /healthz must
-			// reach the Worker too (everything else is served as a static asset or
-			// the SPA shell).
-			runWorkerFirst: ["/", "/about", "/about/", "/api/*", "/healthz"],
+			// Public pages need Worker-generated metadata; /api/*, /auth/* and
+			// /healthz must reach the Worker too (everything else is served as a
+			// static asset or the SPA shell).
+			runWorkerFirst: ["/", "/about", "/about/", "/api/*", "/auth/*", "/healthz"],
 		},
 		// Workers' log retains what the code prints, but neither the queries in
 		// request URLs nor one invocation per request: searches stay private.
@@ -41,6 +41,9 @@ export default defineConfig({
 			// SearXNG on the VPS, reached through the Cloudflare Tunnel.
 			SEARXNG_URL: bindings.text("https://s-api.xmzf.space"),
 			SEARXNG_KEY: bindings.secret(),
+			// 热土引擎 unified identity (software token for "vAI_Search"); set in
+			// .dev.vars / GitHub Actions secrets, never committed.
+			RENGINE_TOKEN: bindings.secret(),
 			// Workers AI: the decision-model judge (Clef, Cloudflare's open
 			// decision models) runs through this binding. No API key needed; the
 			// free plan's daily neuron allowance covers it.

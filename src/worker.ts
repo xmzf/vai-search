@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { handleAuth, handleMe } from "./api/auth.ts";
 import { handleFavicon } from "./api/favicon.ts";
 import { handleImage } from "./api/image.ts";
 import { json } from "./api/http.ts";
@@ -42,6 +43,7 @@ async function api(request: Request, url: URL): Promise<Response> {
 	if (path === "/api/suggest") return handleSuggest(request, url, laneCache(caches.default));
 	if (path === "/api/favicon") return handleFavicon(request, url);
 	if (path === "/api/image") return handleImage(request, url);
+	if (path === "/api/me") return handleMe(request);
 	if (path === "/api/config") return request.method === "GET" ? handleConfig() : json(405, { error: "method_not_allowed" });
 
 	return json(404, { error: "not_found" });
@@ -50,6 +52,7 @@ async function api(request: Request, url: URL): Promise<Response> {
 export default {
 	async fetch(request): Promise<Response> {
 		const url = new URL(request.url);
+		if (url.pathname.startsWith("/auth/")) return secure(await handleAuth(request, url));
 		if (url.pathname.startsWith("/api/") || url.pathname === "/healthz") return secure(await api(request, url));
 		return secure(addPublicPageSeo(await env.ASSETS.fetch(request), url.pathname));
 	},

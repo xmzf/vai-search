@@ -4,6 +4,9 @@
 # Shared key between the Worker and the VPS gateway (also stored as SEARXNG_KEY in the VPS env file).
 SEARXNG_KEY=
 
+# 热土引擎 unified identity software token ("vAI_Search"). Required for /auth/login.
+RENGINE_TOKEN=
+
 # Optional: a decision model that interprets requests and scores results (see "判官与 Jev 模型" in README.md).
 # TYPESAFE_API_KEY=
 

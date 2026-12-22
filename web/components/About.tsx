@@ -1,4 +1,5 @@
 import { Icon } from "./Icon.tsx";
+import { AccountMenu } from "./AccountMenu.tsx";
 import { Footer } from "./Footer.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
 import { Wordmark } from "./Wordmark.tsx";
@@ -18,7 +19,10 @@ export function About() {
 					<Icon name="arrow_back" size={18} />
 					<span>{t("about.back")}</span>
 				</a>
-				<SettingsMenu />
+				<div class="topbar-actions">
+					<SettingsMenu />
+					<AccountMenu />
+				</div>
 			</header>
 			<main class="about">
 				<h1 class="about-title">{t("about.title")}</h1>

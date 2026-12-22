@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { conversations, clearConversations, deleteConversation, historyChanges, historyEnabled, setHistoryEnabled } from "../search/ai-history.ts";
+import { auth } from "../auth.ts";
 import { prefs, useT } from "../prefs.ts";
 import { follow, searchHref } from "../router.ts";
 import { useStore } from "../store.ts";
@@ -7,23 +8,24 @@ import { Icon } from "./Icon.tsx";
 
 export function AiHistory() {
 	const t = useT();
+	const scope = useStore(auth, (state) => state.historyScope);
 	const [open, setOpen] = useState(false);
 	return (
 		<>
-			<button type="button" class="text-button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{t("ai.history.open")}</button>
-			{open && <HistoryDialog onClose={() => setOpen(false)} />}
+			<button type="button" class="text-button" disabled={!scope} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{t("ai.history.open")}</button>
+			{open && scope && <HistoryDialog key={scope} scope={scope} onClose={() => setOpen(false)} />}
 		</>
 	);
 }
 
-function HistoryDialog({ onClose }: { onClose: () => void }) {
+function HistoryDialog({ scope, onClose }: { scope: string; onClose: () => void }) {
 	const t = useT();
 	const lang = useStore(prefs, (state) => state.lang);
 	useStore(historyChanges, (version) => version);
 	const dialog = useRef<HTMLDialogElement>(null);
 	const [confirm, setConfirm] = useState(false);
 	const [storageError, setStorageError] = useState(false);
-	const recent = conversations();
+	const recent = conversations(scope);
 	const date = new Intl.DateTimeFormat(lang, { dateStyle: "medium" });
 	const newChat = follow(searchHref({ q: "", vertical: "ai" }));
 
@@ -50,7 +52,7 @@ function HistoryDialog({ onClose }: { onClose: () => void }) {
 				<div class="filter-options">
 					<p class="source-hint">{t("ai.history.local")}</p>
 					<label class="source">
-						<input type="checkbox" checked={historyEnabled()} onChange={(event) => setStorageError(!setHistoryEnabled(event.currentTarget.checked))} />
+						<input type="checkbox" checked={historyEnabled(scope)} onChange={(event) => setStorageError(!setHistoryEnabled(scope, event.currentTarget.checked))} />
 						{t("ai.history.save")}
 					</label>
 					{storageError && <p role="status">{t("ai.history.storageError")}</p>}
@@ -67,7 +69,7 @@ function HistoryDialog({ onClose }: { onClose: () => void }) {
 											<span>{params.q}</span>
 											<time dateTime={new Date(updatedAt).toISOString()}>{date.format(updatedAt)}</time>
 										</a>
-										<button type="button" class="text-button" onClick={() => void update(() => deleteConversation(id))}>{t("ai.history.delete")}</button>
+										<button type="button" class="text-button" onClick={() => void update(() => deleteConversation(scope, id))}>{t("ai.history.delete")}</button>
 									</li>
 								);
 							})}
@@ -76,7 +78,7 @@ function HistoryDialog({ onClose }: { onClose: () => void }) {
 				</div>
 				<footer>
 					{recent.length > 0 && <button type="button" class="text-button" onClick={() => {
-						if (confirm) void update(clearConversations);
+						if (confirm) void update(() => clearConversations(scope));
 						setConfirm(!confirm);
 					}}>{t(confirm ? "ai.history.confirm" : "ai.history.clear")}</button>}
 					<a href={newChat.href} class="button button-filled" onClick={(event) => {

@@ -1,14 +1,16 @@
 import { useEffect } from "preact/hooks";
+import { auth, loadSession } from "./auth.ts";
 import { About } from "./components/About.tsx";
 import { Home } from "./components/Home.tsx";
+import { LoginPage } from "./components/LoginPage.tsx";
 import { Results } from "./components/Results.tsx";
 import { VerificationDialog } from "./components/VerificationDialog.tsx";
 import { prefs, useT } from "./prefs.ts";
 import { useStore } from "./store.ts";
-import { route, searchKey } from "./router.ts";
+import { navigate, route, searchKey } from "./router.ts";
 import { pageSeo } from "./seo.ts";
 
-/** The address decides the page: the start page, a search, or the about page. */
+/** The address decides the page: the start page, a search, the login page, or the about page. */
 export function App() {
 	const current = useStore(route, (state) => state);
 	const lang = useStore(prefs, (state) => state.lang);
@@ -18,7 +20,35 @@ export function App() {
 		document.documentElement.lang = lang;
 	}, [lang]);
 
-	const title = current.name === "search" ? t("app.title.search", { q: current.params.q }) : current.name === "about" ? t("about.title") : t("app.title");
+	useEffect(() => {
+		let previous = auth.get();
+		const unsubscribe = auth.subscribe(() => {
+			const next = auth.get();
+			const current = route.get();
+			if (previous.loaded && previous.historyScope !== next.historyScope && current.name === "search" && current.params.vertical === "ai") {
+				navigate("/search?v=ai", { replace: true });
+			}
+			previous = next;
+		});
+		const onRestore = (event: PageTransitionEvent) => {
+			if (event.persisted) void loadSession();
+		};
+		window.addEventListener("pageshow", onRestore);
+		void loadSession();
+		return () => {
+			unsubscribe();
+			window.removeEventListener("pageshow", onRestore);
+		};
+	}, []);
+
+	const title =
+		current.name === "search" && current.params.q
+			? t("app.title.search", { q: current.params.q })
+			: current.name === "about"
+				? t("about.title")
+				: current.name === "login"
+					? t("auth.pageTitle")
+					: t("app.title");
 	const pathname = window.location.pathname;
 	useEffect(() => {
 		document.title = title;
@@ -43,8 +73,9 @@ export function App() {
 	}, []);
 
 	if (current.name === "about") return <About />;
+	if (current.name === "login") return <LoginPage />;
 	// A new search gets a fresh page: the component is keyed by what the server sees.
-	if (current.name === "search" && current.params.q !== "") {
+	if (current.name === "search" && (current.params.q !== "" || current.params.conversationId)) {
 		return <><Results key={searchKey(current.params)} params={current.params} /><VerificationDialog /></>;
 	}
 	const ai = current.name === "search" && current.params.vertical === "ai";

@@ -2,6 +2,7 @@ import { Fragment } from "preact";
 import { MAX_PAGE } from "../../src/api/search-protocol.ts";
 import { useMemo, useState } from "preact/hooks";
 import { Icon } from "./Icon.tsx";
+import { AccountMenu } from "./AccountMenu.tsx";
 import { AiOverview } from "./AiOverview.tsx";
 import { AiPage } from "./AiPage.tsx";
 import { FilterBar } from "./FilterBar.tsx";
@@ -78,7 +79,10 @@ function ResultsPage({ params }: { params: SearchParams }) {
 			<header class="topbar">
 				<Wordmark />
 				<SearchBox size="small" query={params.q} scope={{ vertical: params.vertical, window: params.window, sources: params.sources, safe: params.safe, from: params.from, to: params.to }} />
-				<SettingsMenu />
+				<div class="topbar-actions">
+					<SettingsMenu />
+					<AccountMenu />
+				</div>
 			</header>
 			<FilterBar params={params} state={state} />
 			{waiting && (
@@ -139,7 +143,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 								<section class="result-section" aria-label={t("section.news")}>
 									<header class="section-head">
 										<h2 class="section-title">{t("section.news")}</h2>
-										<a {...follow(searchHref({ q: params.q, vertical: "news", window: params.window }))} class="text-button">
+										<a {...follow(searchHref({ ...params, vertical: "news", page: 1, sources: [] }))} class="text-button">
 											{t("results.more")}
 											<Icon name="chevron_right" size={18} />
 										</a>
@@ -157,7 +161,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 									<section aria-label={t("section.images")}>
 										<header class="section-head">
 											<h2 class="section-title">{t("section.images")}</h2>
-											<a {...follow(searchHref({ q: params.q, vertical: "images", window: params.window }))} class="text-button">
+											<a {...follow(searchHref({ ...params, vertical: "images", page: 1, sources: [] }))} class="text-button">
 												{t("results.more")}
 												<Icon name="chevron_right" size={18} />
 											</a>
@@ -173,7 +177,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 								<section class="result-section" aria-label={t("section.videos")}>
 									<header class="section-head">
 										<h2 class="section-title">{t("section.videos")}</h2>
-										<a {...follow(searchHref({ q: params.q, vertical: "videos", window: params.window }))} class="text-button">
+										<a {...follow(searchHref({ ...params, vertical: "videos", page: 1, sources: [] }))} class="text-button">
 											{t("results.more")}
 											<Icon name="chevron_right" size={18} />
 										</a>

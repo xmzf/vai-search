@@ -1,5 +1,6 @@
 import { Icon } from "./Icon.tsx";
 import { AiHistory } from "./AiHistory.tsx";
+import { AccountMenu } from "./AccountMenu.tsx";
 import { Footer } from "./Footer.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
@@ -32,6 +33,7 @@ export function Home({ ai = false }: { ai?: boolean }) {
 					</span>
 				</button>
 				<SettingsMenu />
+				<AccountMenu />
 			</header>
 			<main class="home-main">
 				<h1 class="home-title">

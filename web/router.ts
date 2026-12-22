@@ -23,13 +23,14 @@ export interface SearchParams extends DateRange {
 	conversationId?: string;
 }
 
-export type Route = { name: "home" } | { name: "about" } | { name: "search"; params: SearchParams };
+export type Route = { name: "home" } | { name: "about" } | { name: "login" } | { name: "search"; params: SearchParams };
 
 const CONVERSATION_ID = /^[0-9a-f-]{36}$/;
 
 function parseRoute(): Route {
 	const { pathname, search } = window.location;
 	if (pathname === "/about" || pathname.startsWith("/about/")) return { name: "about" };
+	if (pathname === "/login" || pathname.startsWith("/login/")) return { name: "login" };
 	if (pathname !== "/search") return { name: "home" };
 
 	const params = new URLSearchParams(search);
@@ -66,6 +67,8 @@ function parseRoute(): Route {
 
 /** The address of a search; what is left out takes its default. */
 export function searchHref(params: Partial<SearchParams> & { q: string }): string {
+	// Saved threads are local. Keep their original question out of login redirects and browser history.
+	if (params.vertical === "ai" && params.conversationId) return `/search?v=ai&c=${encodeURIComponent(params.conversationId)}`;
 	const query = new URLSearchParams({ q: params.q });
 	if (params.vertical && params.vertical !== "all") query.set("v", params.vertical);
 	if (params.window && params.window !== "any") query.set("w", params.window);
@@ -75,7 +78,6 @@ export function searchHref(params: Partial<SearchParams> & { q: string }): strin
 	if (params.safe) query.set("safe", String(params.safe));
 	if (params.from) query.set("from", params.from);
 	if (params.to) query.set("to", params.to);
-	if (params.vertical === "ai" && params.conversationId) query.set("c", params.conversationId);
 	return `/search?${query}`;
 }
 
