@@ -4,6 +4,9 @@ import { VERIFICATION_ACTION, VERIFICATION_REQUIRED } from "./search-protocol.ts
 const COOKIE = "__Host-vai-verified";
 const PASS_SECONDS = 10 * 60;
 const TOKEN_SECONDS = 5 * 60;
+const BURST_WINDOW_SECONDS = 10;
+/** Requests from one IP inside a 10-second bucket before a challenge is shown. */
+export const BURST_LIMIT = 8;
 const VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 const encoder = new TextEncoder();
 
@@ -11,7 +14,6 @@ interface VerificationEnv {
 	TURNSTILE_SITE_KEY?: string;
 	TURNSTILE_SECRET_KEY?: string;
 	SEARCH_VERIFICATION_SECRET?: string;
-	SEARCH_BURST_LIMIT: RateLimit;
 	VERIFY_RATE_LIMIT: RateLimit;
 	AI_LIMITS: D1Like;
 }
@@ -46,12 +48,51 @@ async function validPass(request: Request, secret: string, now: number): Promise
 	return crypto.subtle.verify("HMAC", await cookieKey(secret), mac, proofMessage(request, match[1]!));
 }
 
-/** A soft, short-burst check shared by every search category. Existing quotas still apply. */
+const burstTables = new WeakMap<D1Like, Promise<unknown>>();
+
+async function bumpBurst(db: D1Like, ip: string, now: number): Promise<number> {
+	let ready = burstTables.get(db);
+	if (!ready) {
+		ready = db
+			.prepare("CREATE TABLE IF NOT EXISTS search_burst (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires_at INTEGER NOT NULL)")
+			.run()
+			.catch((error: unknown) => {
+				burstTables.delete(db);
+				throw error;
+			});
+		burstTables.set(db, ready);
+	}
+	await ready;
+	const digest = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(ip)))).slice(0, 22);
+	const bucket = Math.floor(now / BURST_WINDOW_SECONDS);
+	const key = `${digest}:${bucket}`;
+	const expires = (bucket + 1) * BURST_WINDOW_SECONDS;
+	const row = await db
+		.prepare("INSERT INTO search_burst (key, count, expires_at) VALUES (?1, 1, ?2) ON CONFLICT(key) DO UPDATE SET count = count + 1 RETURNING count")
+		.bind(key, expires)
+		.first<{ count: number }>();
+	const count = Number(row?.count ?? 1);
+	if (count === 1) await db.prepare("DELETE FROM search_burst WHERE expires_at <= ?1").bind(now).run().catch(() => undefined);
+	return count;
+}
+
+/**
+ * A soft, short-burst check shared by every search category. Existing quotas
+ * still apply. The burst counter is an atomic D1 row per IP hash and 10-second
+ * bucket; the edge Rate Limiting binding is deliberately permissive and lets
+ * bursts through, so it cannot gate a challenge on its own.
+ */
 export async function searchVerification(request: Request, env: VerificationEnv, now = Math.floor(Date.now() / 1_000)): Promise<Response | undefined> {
 	const options = config(env);
 	if (!options) return;
-	const result = await env.SEARCH_BURST_LIMIT.limit({ key: clientIp(request) }).catch(() => undefined);
-	if (result?.success !== false || await validPass(request, options.cookieSecret, now)) return;
+	if (await validPass(request, options.cookieSecret, now)) return;
+	let count = 0;
+	try {
+		count = await bumpBurst(env.AI_LIMITS, clientIp(request), now);
+	} catch {
+		return;
+	}
+	if (count <= BURST_LIMIT) return;
 	return json(403, { error: VERIFICATION_REQUIRED, siteKey: options.siteKey });
 }
 

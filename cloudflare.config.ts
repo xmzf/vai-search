@@ -83,10 +83,6 @@ export default defineConfig({
 			TURNSTILE_SITE_KEY: bindings.secret(),
 			TURNSTILE_SECRET_KEY: bindings.secret(),
 			SEARCH_VERIFICATION_SECRET: bindings.secret(),
-			SEARCH_BURST_LIMIT: bindings.rateLimit({
-				namespace: "2026122102",
-				simple: { limit: 8, period: 10 },
-			}),
 			VERIFY_RATE_LIMIT: bindings.rateLimit({
 				namespace: "2026122103",
 				simple: { limit: 12, period: 60 },

@@ -28,12 +28,11 @@ function database(t: TestContext): D1Like {
 	};
 }
 
-function settings(t: TestContext, burst = false) {
+function settings(t: TestContext) {
 	return {
 		TURNSTILE_SITE_KEY: "widget-test",
 		TURNSTILE_SECRET_KEY: "secret-test",
 		SEARCH_VERIFICATION_SECRET: "unit-test-signing-material-only-1234",
-		SEARCH_BURST_LIMIT: { limit: async () => ({ success: !burst }) },
 		VERIFY_RATE_LIMIT: { limit: async () => ({ success: true }) },
 		AI_LIMITS: database(t),
 	};
@@ -50,14 +49,16 @@ const accepted = async () => Response.json({ success: true, action: VERIFICATION
 test("ordinary requests and deployments without a widget do not return a challenge", async (t) => {
 	const env = settings(t);
 	assert.equal(await searchVerification(request("/api/search"), env, now), undefined);
-	const unused = { limit: async () => assert.fail("disabled verification must not use a burst counter") };
-	assert.equal(await searchVerification(request("/api/search"), { ...env, TURNSTILE_SECRET_KEY: "unset", SEARCH_BURST_LIMIT: unused }, now), undefined);
-	const outage = { limit: async () => { throw new Error("limiter unavailable"); } };
-	assert.equal(await searchVerification(request("/api/search"), { ...env, SEARCH_BURST_LIMIT: outage }, now), undefined);
+	assert.equal(await searchVerification(request("/api/search"), { ...env, TURNSTILE_SECRET_KEY: "unset" }, now), undefined);
+	const broken = { ...env, AI_LIMITS: { prepare() { throw new Error("database unavailable"); } } };
+	assert.equal(await searchVerification(request("/api/search"), broken, now), undefined);
 });
 
 test("search bursts require a short server-verified pass across search categories", async (t) => {
-	const env = settings(t, true);
+	const env = settings(t);
+	for (let i = 0; i < 8; i += 1) {
+		assert.equal(await searchVerification(request("/api/search", {}, { q: "paper", v: "web" }), env, now), undefined);
+	}
 	const first = await searchVerification(request("/api/search", {}, { q: "paper", v: "web" }), env, now);
 	assert.equal(first?.status, 403);
 	assert.equal(first?.headers.get("cache-control"), "no-store");
@@ -72,13 +73,23 @@ test("search bursts require a short server-verified pass across search categorie
 	for (const category of ["web", "images", "videos", "news", "scholar", "code", "ai"]) {
 		assert.equal(await searchVerification(request("/api/search", { cookie }, { q: "paper", v: category }), env, now + 30), undefined);
 	}
-	assert.equal((await searchVerification(request("/api/search", { cookie, "cf-connecting-ip": "203.0.113.16" }), env, now))?.status, 403);
+	// A forged/expired pass does not skip the challenge during a burst.
 	assert.equal((await searchVerification(request("/api/search", { cookie: cookie.replace(/\d+\./, `${now + 599}.`) }), env, now))?.status, 403);
-	assert.equal((await searchVerification(request("/api/search", { cookie }), env, now + 600))?.status, 403);
+
+	// The same pass is bound to the address that earned it.
+	const otherIp = "203.0.113.16";
+	const other = () => request("/api/search", { "cf-connecting-ip": otherIp });
+	for (let i = 0; i < 8; i += 1) assert.equal(await searchVerification(other(), env, now + 30), undefined);
+	assert.equal((await searchVerification(request("/api/search", { cookie, "cf-connecting-ip": otherIp }), env, now + 30))?.status, 403);
+
+	// Ten minutes later the pass has expired and the burst guard applies again.
+	const later = now + 600;
+	for (let i = 0; i < 8; i += 1) assert.equal(await searchVerification(request("/api/search"), env, later), undefined);
+	assert.equal((await searchVerification(request("/api/search", { cookie }), env, later))?.status, 403);
 });
 
 test("verification rejects cross-origin, mismatched, and already-redeemed tokens", async (t) => {
-	const env = settings(t, true);
+	const env = settings(t);
 	const req = () => request("/api/verify", {}, { token: "a-token" });
 	const foreign = request("/api/verify", { origin: "https://other.test" }, { token: "a-token" });
 	assert.equal((await handleVerification(foreign, env, async () => assert.fail("unexpected verification"), now)).status, 403);

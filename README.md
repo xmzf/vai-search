@@ -102,7 +102,7 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 | `AI` | Workers AI 绑定 | 决策模型判官跑在这里（`bindings.ai({ dev: { remote: true } })`），不需要密钥 |
 | `JEV_PROVIDERS` | 文本 | 判官模型链，按顺序回退：`clef,clef-flash`（Cloudflare 的开源决策模型） |
 | `AI_CACHE` | KV 绑定 | AI 答案跨机房复用；命名空间 `vai-search-ai-cache` |
-| `AI_LIMITS` | D1 绑定 | 原子计数：每个 IP 每日 10 次 AI 对话、每分钟 8 次突发限制、全站每日 200 次生成上限；数据库 `vai-search-ai-limits` |
+| `AI_LIMITS` | D1 绑定 | 原子计数：每个 IP 每日 10 次 AI 对话、每分钟 8 次突发限制、全站每日 200 次生成上限；搜索 10 秒突发计数与 Turnstile 凭证摘要；数据库 `vai-search-ai-limits` |
 | `SUMMARY_API_KEY` | 密钥 | 语言模型密钥（Lunora；放在 `.dev.vars`，占位值 `unset` 时 AI 功能关闭） |
 | `SUMMARY_BASE_URL` | 文本 | OpenAI 兼容端点前缀，默认 `https://api.uselunora.com/v1` |
 | `SUMMARY_MODEL` | 文本 | 语言模型名，默认 `deepseek-v4.1-flash` |
@@ -110,7 +110,7 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 | `AI_RATE_LIMIT` | Rate Limit 绑定 | AI 模式更严：每个 IP 每分钟 8 次 AI 请求 |
 | `TURNSTILE_SITE_KEY`、`TURNSTILE_SECRET_KEY` | 密钥绑定 | 控制台中为站点创建的 Turnstile widget 的站点密钥和服务端密钥 |
 | `SEARCH_VERIFICATION_SECRET` | 密钥 | 独立生成的随机值，至少 32 字符，用于签发短期验证 Cookie |
-| `SEARCH_BURST_LIMIT`、`VERIFY_RATE_LIMIT`、`AUX_RATE_LIMIT` | Rate Limit 绑定 | 搜索突发、验证提交、联想词与媒体代理的独立限流 |
+| `VERIFY_RATE_LIMIT`、`AUX_RATE_LIMIT` | Rate Limit 绑定 | 验证提交、联想词与媒体代理的独立限流（边缘近似限流，只作第一层） |
 | `ASSETS` | 静态资源绑定 | 由 `bindings.assets()` 提供，Worker 用它返回页面 |
 
 复制 `.dev.vars.example` 为 `.dev.vars`（已 gitignore）并填写；不要提交任何密钥。VPS 侧的密钥见 `deploy/vps/env.example`。
@@ -139,9 +139,9 @@ AI 历史在当前浏览器按热土账号与访客分开管理。登录状态�
 2. 在 GitHub Actions Secrets 或本地 `.dev.vars` 填写三项验证配置。签名密钥可用 `openssl rand -hex 32` 生成。
 3. 部署后在预发布环境验证普通搜索、短时突发触发、通过后继续，以及主要访问地区的组件加载。三项配置同时有效时启用验证。
 
-普通请求不加载 Turnstile 脚本。默认按 IP 检测，10 秒内超过 8 次搜索时触发验证。多人共用出口 IP 时可能一起达到阈值，可根据实际流量调整 `SEARCH_BURST_LIMIT`。访客和登录用户遵循相同规则。
+普通请求不加载 Turnstile 脚本。默认按 IP 检测，10 秒内超过 8 次搜索时触发验证；计数用 D1 的原子行（`search_burst`，按 IP 哈希与 10 秒桶，不存原始 IP），不依赖边缘 Rate Limit 绑定的近似计数。多人共用出口 IP 时可能一起达到阈值，可调整 `src/api/verification.ts` 的 `BURST_LIMIT`。访客和登录用户遵循相同规则。
 
-触发验证的搜索在访问上游和扣除 AI 额度前暂停，验证通过后重发原请求。通过状态保存在十分钟的同源 Cookie 里，各分类和 AI 追问通用。现有搜索和 AI 硬限额继续生效。联想词、图标和图片代理分别限制需要访问上游的请求，缓存命中照常返回。D1 的 `verification_tokens` 表只记录短期凭证摘要，防止重复兑换。
+触发验证的搜索在访问上游和扣除 AI 额度前暂停，验证通过后重发原请求。通过状态保存在十分钟的同源 Cookie 里，各分类和 AI 追问通用。现有搜索和 AI 硬限额继续生效。联想词、图标和图片代理分别限制需要访问上游的请求，缓存命中照常返回。D1 的 `verification_tokens` 表只记录短期凭证摘要，防止重复兑换。线上已创建 Managed Turnstile widget（域名 `s.xmzf.space`，站点密钥/服务端密钥/签名密钥在 GitHub Actions Secrets 与 `.dev.vars`）。
 
 ## 判官与 Jev 模型
 
