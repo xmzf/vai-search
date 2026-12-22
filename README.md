@@ -255,7 +255,7 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 pnpm test
 ```
 
-63 个单元测试（`node --test` 直接跑 TypeScript），全部模拟 `fetch`：文本与时间解析、Yahoo! JAPAN 页面解析、Brave 链接还原（302 与“即将跳转”页两种形态）、SearXNG 结果映射（含 Bing、Stack Overflow、crates.io 等各站字段）、排序/聚类/合并/稳定序、启发式判官与回退、请求校验、判官配置与模型选择、缓存去重、以及用假后端跑完整流式管线的顺序与缓存测试。
+98 个单元测试（`node --test` 直接跑 TypeScript），全部模拟 `fetch`：文本与时间解析、Yahoo! JAPAN 页面解析、Brave 链接还原（302 与“即将跳转”页两种形态）、SearXNG 结果映射（含 Bing、Stack Overflow、crates.io 等各站字段）、排序/聚类/合并/稳定序、启发式判官与回退、请求校验与筛选约束、判官配置与模型选择、缓存去重、AI 历史/追问、Turnstile 突发验证与一次性凭证兑换，以及用假后端跑完整流式管线的顺序与缓存测试。
 
 ## 隐私
 
