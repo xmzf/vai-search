@@ -254,10 +254,11 @@ export async function handleLogout(request: Request): Promise<Response> {
 	return json(200, { ok: true }, { "set-cookie": cookieLine(SESSION_COOKIE, "", { maxAge: 0, secure }) });
 }
 
-/** Routes under /auth/*. */
+/** Routes under /auth/* (tolerating a trailing slash added by the auth page). */
 export async function handleAuth(request: Request, url: URL): Promise<Response> {
-	if (url.pathname === "/auth/login") return handleLogin(request);
-	if (url.pathname === "/auth/callback") return handleCallback(request);
-	if (url.pathname === "/auth/logout") return handleLogout(request);
+	const path = url.pathname.replace(/\/+$/, "") || "/";
+	if (path === "/auth/login") return handleLogin(request);
+	if (path === "/auth/callback") return handleCallback(request);
+	if (path === "/auth/logout") return handleLogout(request);
 	return json(404, { error: "not_found" });
 }

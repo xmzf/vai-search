@@ -167,8 +167,8 @@ const M = {
 	"about.privacy.title": { "zh-CN": "隐私", en: "Privacy" },
 	"about.privacy.body": {
 		"zh-CN":
-			"查询只在内存和边缘缓存里短暂停留，用来让重复的搜索更快；不写入数据库，不建立账号，不做用户画像。Workers 的日志关闭了逐次请求记录并抹去网址里的查询词。浏览器里的设置（外观、语言）只保存在你自己的设备上。",
-		en: "A query lives only long enough in memory and in the edge cache to make a repeated search faster. It is not written to a database, there are no accounts and no profiles. Workers' logs do not keep per-request records and drop the query from URLs. Your settings (appearance, language) stay on your own device.",
+			"查询只在内存和边缘缓存里短暂停留，用来让重复的搜索更快；不写入数据库，不做用户画像。登录是可选的：使用热土账号时只保存一个签名的会话 Cookie（不保存密码），退出即清除。Workers 的日志关闭了逐次请求记录并抹去网址里的查询词。浏览器里的设置（外观、语言）只保存在你自己的设备上。",
+		en: "A query lives only long enough in memory and in the edge cache to make a repeated search faster. It is not written to a database and there are no profiles. Signing in is optional: with a REngine account we keep only a signed session cookie (never your password), cleared on sign-out. Workers' logs do not keep per-request records and drop the query from URLs. Your settings (appearance, language) stay on your own device.",
 	},
 	"about.limits.title": { "zh-CN": "已知限制", en: "Known limits" },
 	"about.limits.body": {
