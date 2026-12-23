@@ -3,7 +3,6 @@ import { Icon } from "./Icon.tsx";
 import { Popover } from "./Popover.tsx";
 import type { IconName } from "../icons.ts";
 import {
-	VIDEO_BACKGROUNDS,
 	background,
 	clearCustomBackground,
 	setBackground,
@@ -33,23 +32,33 @@ export function SettingsMenu() {
 	const theme = useStore(prefs, (state) => state.theme);
 	const lang = useStore(prefs, (state) => state.lang);
 	const { choice, custom, layout } = useStore(background, (state) => state);
+	const [customBusy, setCustomBusy] = useState(false);
 	const [customError, setCustomError] = useState<MessageKey | null>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
 
 	const pickFile = async (file: File | undefined) => {
-		if (!file) return;
+		if (!file || customBusy) return;
+		setCustomBusy(true);
 		const result = await setCustomBackground(file);
+		setCustomBusy(false);
 		setCustomError(
 			result === "ok" ? null : result === "type" ? "background.custom.type" : result === "size" ? "background.custom.size" : "background.custom.storage",
 		);
 	};
 
-	const presets: { value: BackgroundChoice; label: string; thumb?: string; icon: IconName; note?: string }[] = [
+	const presets: { value: BackgroundChoice; label: string; icon: IconName }[] = [
 		{ value: "auto", label: t("background.auto"), icon: "brightness_auto" },
-		...VIDEO_BACKGROUNDS.map((video) => ({ value: video.id as BackgroundChoice, label: t(video.label), thumb: video.thumb, icon: "movie" as IconName })),
-		{ value: "classic", label: t("background.classic"), icon: "landscape" },
+		{ value: "nature", label: t("background.nature"), icon: "landscape" },
+		{ value: "abstract", label: t("background.abstract"), icon: "image" },
+		{ value: "meadow", label: t("background.meadow"), icon: "movie" },
 	];
-	const customLabel = custom ? custom.name : t("background.custom.choose");
+
+	const removeCustom = async () => {
+		setCustomBusy(true);
+		const result = await clearCustomBackground();
+		setCustomBusy(false);
+		setCustomError(result === "ok" ? null : "background.custom.storage");
+	};
 
 	return (
 		<Popover
@@ -89,74 +98,59 @@ export function SettingsMenu() {
 					</div>
 
 					<h2 class="settings-heading">{t("settings.background")}</h2>
-					<div class="background-grid" role="radiogroup" aria-label={t("settings.background")}>
+					<div class="settings-options" role="radiogroup" aria-label={t("settings.background")}>
 						{presets.map((preset) => (
 							<button
 								key={preset.value}
 								type="button"
 								role="radio"
 								aria-checked={choice === preset.value}
-								class={`background-card${choice === preset.value ? " is-selected" : ""}`}
+								class={`settings-option${choice === preset.value ? " is-selected" : ""}`}
 								onClick={() => {
 									setCustomError(null);
 									setBackground(preset.value);
 								}}
 							>
-								<span class="background-card-art">
-									{preset.thumb ? (
-										<img src={preset.thumb} alt="" loading="lazy" decoding="async" />
-									) : preset.value === "classic" ? (
-										<img class="background-card-art-light" src="/sunrise.webp" alt="" loading="lazy" decoding="async" />
-									) : (
-										<Icon name={preset.icon} size={26} />
-									)}
-								</span>
-								<span class="background-card-label">{preset.label}</span>
-								{choice === preset.value && (
-									<span class="background-card-check">
-										<Icon name="check" size={16} />
-									</span>
-								)}
+								<Icon name={preset.icon} size={20} />
+								<span>{preset.label}</span>
+								{choice === preset.value && <Icon name="check" size={20} />}
 							</button>
 						))}
 						<button
 							type="button"
 							role="radio"
 							aria-checked={choice === "custom"}
-							class={`background-card background-card-custom${choice === "custom" && custom ? " is-selected" : ""}${custom ? "" : " is-empty"}`}
+							class={`settings-option${choice === "custom" ? " is-selected" : ""}`}
+							disabled={customBusy}
 							onClick={() => {
-								if (custom) {
-									setCustomError(null);
-									setBackground("custom");
-								} else {
-									fileInput.current?.click();
-								}
+								setCustomError(null);
+								if (custom) setBackground("custom");
+								else fileInput.current?.click();
 							}}
 						>
-							<span class="background-card-art">
-								{custom ? (
-									custom.kind === "image" ? (
-										<img src={custom.url} alt="" />
-									) : (
-										<video src={custom.url} muted playsInline preload="metadata" tabIndex={-1} />
-									)
-								) : (
-									<Icon name="add_photo_alternate" size={26} />
-								)}
-							</span>
-							<span class="background-card-label">{custom ? custom.name : t("background.custom")}</span>
-							{choice === "custom" && custom && (
-								<span class="background-card-check">
-									<Icon name="check" size={16} />
-								</span>
-							)}
+							<Icon name="add_photo_alternate" size={20} />
+							<span title={custom?.name}>{custom ? custom.name : t("background.custom")}</span>
+							{choice === "custom" && <Icon name="check" size={20} />}
 						</button>
 					</div>
+					{custom && (
+						<div class="background-custom-actions">
+							<button type="button" class="text-button" disabled={customBusy} onClick={() => fileInput.current?.click()}>
+								{t("background.custom.replace")}
+							</button>
+							<button type="button" class="text-button" disabled={customBusy} onClick={() => void removeCustom()}>
+								{t("background.custom.remove")}
+							</button>
+						</div>
+					)}
+					{customError && <p class="settings-error" role="alert">{t(customError)}</p>}
+					<p class="settings-note">{t("background.auto.note")}</p>
+					<p class="settings-note">{t("background.custom.note")}</p>
 					<input
 						ref={fileInput}
 						class="visually-hidden"
 						type="file"
-						accept="image/*,video/*"
+						accept="image/*"
 						aria-label={t("background.custom.choose")}
 						onChange={(event) => {
 							const input = event.currentTarget as HTMLInputElement;
@@ -165,6 +159,7 @@ export function SettingsMenu() {
 							void pickFile(file);
 						}}
 					/>
+					<h2 class="settings-heading">{t("settings.backgroundLayout")}</h2>
 					<div class="settings-options" role="radiogroup" aria-label={t("settings.backgroundLayout")}>
 						{(["landscape", "full"] as const satisfies readonly BackgroundLayout[]).map((value) => (
 							<button
@@ -181,24 +176,6 @@ export function SettingsMenu() {
 							</button>
 						))}
 					</div>
-					<div class="background-custom-actions">
-						<button type="button" class="text-button" onClick={() => fileInput.current?.click()}>
-							{custom ? t("background.custom.replace") : t("background.custom.choose")}
-						</button>
-						{custom && (
-							<button type="button" class="text-button" onClick={() => void clearCustomBackground()}>
-								{t("background.custom.remove")}
-							</button>
-						)}
-					</div>
-					{customError ? (
-						<p class="settings-error" role="alert">
-							{t(customError)}
-						</p>
-					) : (
-						<p class="settings-note">{t("background.auto.note")}</p>
-					)}
-					<p class="settings-note">{t("background.custom.note")}</p>
 
 					<h2 class="settings-heading">{t("settings.language")}</h2>
 					<div class="settings-options" role="radiogroup" aria-label={t("settings.language")}>

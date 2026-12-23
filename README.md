@@ -245,8 +245,8 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 - **字体**：只有系统字体栈（Windows 的 Segoe UI / Microsoft YaHei UI，macOS 的 PingFang，Android 的默认中文），不请求任何外部字体。
 - **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 44 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
 - **标志**：V 取自提供的图形，裁去留白后存为 `public/v-mark.png`（透明 PNG），直接嵌在字标里当作 “vAI” 的 v，不再有单独的图标；`public/favicon.png`、`apple-touch-icon.png`、`icon-192.png`、`icon-512.png` 都由同一张图生成。
-- **首页** 居中的字标下是 64px 高的搜索框，窄屏下为 56px。页底（或整屏）背景随主题与设置切换：原始插画浅色 `public/sunrise.webp`、深色 `public/moonrise.webp`；桌面端「自动」模式会在每次打开时随机在循环视频 `public/bg-meadow.mp4`（7.4 秒无缝循环，约 0.7 MB，720p24，静音）与原插画之间选一个，手机默认不播放视频、只显示原插画，但设置里可手动选视频；弱网、省流模式或视频 5 秒内未就绪时自动回落到原插画。
-- **背景设置**（设置面板）：背景可选「自动（每次随机）／草原小路／原静态背景／本机自定义」，背景范围可选「底部景观／整屏」。本机自定义支持图片或视频（图片 ≤20 MB、视频 ≤60 MB），只存当前浏览器的 IndexedDB、不会上传；背景始终静音。
+- **首页** 居中的字标下是 64px 高的搜索框，窄屏下为 56px。默认每次进入首页随机展示一张内置 WebP 静态壁纸（自然风景与抽象艺术各 6 张），进入后稳定显示。整屏为新默认，也可保留底部景观布局。草原循环视频仅在设置中手动选择时播放，省流、弱网或 5 秒内未开始播放时使用静态草原图。
+- **背景设置**（设置面板）：随机壁纸、自然风景、抽象艺术、草原视频（手动）、本机图片。上传图片 ≤20 MB，浏览器解码单帧并缩放后存入本机 IndexedDB。背景偏好与布局暂存 localStorage，未来账号同步的接手说明见 [docs/home-backgrounds.md](docs/home-backgrounds.md)。
 - **响应头**：`scripts/headers.mjs` 生成 `public/_headers`，其中 Content-Security-Policy 只放行一段内联脚本——`index.html` 里首帧前应用已保存主题的那一行——用它的 SHA-256 哈希放行，哈希由脚本从 `index.html` 现算，两者不会漂移。Worker 为所有动态响应再加 `nosniff`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy`、`COOP`。
 - **无障碍**：语义化地标与标签、搜索框 combobox + listbox 键盘导航（↑/↓/Enter/Esc）、`/` 聚焦搜索框、可见焦点环、`prefers-reduced-motion` 下关闭动画。
 
@@ -256,7 +256,7 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 pnpm test
 ```
 
-102 个单元测试（`node --test` 直接跑 TypeScript），全部模拟 `fetch`：文本与时间解析、Yahoo! JAPAN 页面解析、Brave 链接还原（302 与“即将跳转”页两种形态）、SearXNG 结果映射（含 Bing、Stack Overflow、crates.io 等各站字段）、排序/聚类/合并/稳定序、启发式判官与回退、请求校验与筛选约束、判官配置与模型选择、缓存去重、AI 历史/追问、Turnstile 突发验证与一次性凭证兑换、背景选择/弱网回落/本地文件校验，以及用假后端跑完整流式管线的顺序与缓存测试。
+单元测试（`node --test` 直接跑 TypeScript），全部模拟 `fetch`：文本与时间解析、Yahoo! JAPAN 页面解析、Brave 链接还原（302 与“即将跳转”页两种形态）、SearXNG 结果映射（含 Bing、Stack Overflow、crates.io 等各站字段）、排序/聚类/合并/稳定序、启发式判官与回退、请求校验与筛选约束、判官配置与模型选择、缓存去重、AI 历史/追问、Turnstile 突发验证与一次性凭证兑换、静态壁纸分类/弱网视频回落/本地图片校验，以及用假后端跑完整流式管线的顺序与缓存测试。
 
 ## 隐私
 
