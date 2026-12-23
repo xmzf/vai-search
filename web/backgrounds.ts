@@ -1,29 +1,36 @@
-/**
- * The start page backdrop: one short loop (picked at random on each visit),
- * the original still artwork, or a file the user keeps on this device only.
- */
+/** Home background preferences and device-local custom images. */
 import { createStore } from "./store.ts";
 
-export type BackgroundChoice = "auto" | "meadow" | "classic" | "custom";
-export type BackgroundScene = "classic" | "meadow" | "custom";
-export type CustomKind = "image" | "video";
+export type BackgroundChoice = "auto" | "nature" | "abstract" | "meadow" | "custom";
 /** `landscape` keeps the artwork along the bottom; `full` covers the whole page. */
 export type BackgroundLayout = "landscape" | "full";
 
-export interface VideoBackground {
-	id: "meadow";
-	label: "background.meadow";
-	src: string;
-	thumb: string;
-}
+const NATURE_WALLPAPERS = [
+	"/bg-nature-lake.webp",
+	"/bg-nature-coast.webp",
+	"/bg-nature-dunes.webp",
+	"/bg-nature-forest.webp",
+	"/bg-nature-meadow.webp",
+	"/bg-nature-river.webp",
+] as const;
 
-export const VIDEO_BACKGROUNDS: readonly VideoBackground[] = [
-	{ id: "meadow", label: "background.meadow", src: "/bg-meadow.mp4", thumb: "/bg-meadow-thumb.jpg" },
-];
+const ABSTRACT_WALLPAPERS = [
+	"/bg-abstract-ink.webp",
+	"/bg-abstract-glass.webp",
+	"/bg-abstract-copper.webp",
+	"/bg-abstract-blue.webp",
+	"/bg-abstract-lilac.webp",
+	"/bg-abstract-sage.webp",
+] as const;
+
+const WALLPAPERS = [...NATURE_WALLPAPERS, ...ABSTRACT_WALLPAPERS];
+
+export const MEADOW_VIDEO = "/bg-meadow.mp4";
+export const VIDEO_LOAD_TIMEOUT = 5000;
+export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 export interface CustomBackground {
 	url: string;
-	kind: CustomKind;
 	name: string;
 }
 
@@ -31,19 +38,13 @@ export interface BackgroundState {
 	choice: BackgroundChoice;
 	layout: BackgroundLayout;
 	custom: CustomBackground | null;
-	/** True once the locally stored custom file (if any) has been read. */
+	/** True once the locally stored custom image (if any) has been read. */
 	loaded: boolean;
 }
 
 const CHOICE_KEY = "vai-background";
 const LAYOUT_KEY = "vai-background-layout";
-const CHOICES: readonly BackgroundChoice[] = ["auto", "meadow", "classic", "custom"];
 const LAYOUTS: readonly BackgroundLayout[] = ["landscape", "full"];
-
-/** A slow connection should keep the original still background instead. */
-export const VIDEO_LOAD_TIMEOUT = 5000;
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-export const MAX_VIDEO_BYTES = 60 * 1024 * 1024;
 
 export interface NetworkInfo {
 	saveData?: boolean;
@@ -51,58 +52,43 @@ export interface NetworkInfo {
 	downlink?: number;
 }
 
-export interface SceneContext {
-	/** Phones and narrow screens default to the still artwork. */
-	mobile: boolean;
-	/** A value in [0, 1), fixed for this page load so navigating does not reshuffle. */
-	random: number;
-	hasCustom: boolean;
+/** Automatic choices use only still images. A manually selected video also has a still fallback. */
+export function resolveWallpaper(choice: BackgroundChoice, random: number): string {
+	if (choice === "meadow") return "/bg-nature-meadow.webp";
+	const pool = choice === "nature" ? NATURE_WALLPAPERS : choice === "abstract" ? ABSTRACT_WALLPAPERS : WALLPAPERS;
+	return pool[Math.floor(random * pool.length)] ?? pool[0]!;
 }
 
-/** Which backdrop a choice resolves to right now. */
-export function resolveScene(choice: BackgroundChoice, context: SceneContext): BackgroundScene {
-	if (choice === "classic" || choice === "meadow") return choice;
-	if (choice === "custom" && context.hasCustom) return "custom";
-	// A missing custom file falls back to the automatic choice.
-	if (context.mobile) return "classic";
-	return context.random < 0.5 ? "meadow" : "classic";
-}
-
-/** Whether the connection looks good enough to fetch a background loop. */
+/** Explicitly selected video is skipped on slow or data-saving connections. */
 export function goodNetwork(connection: NetworkInfo | undefined): boolean {
 	if (!connection) return true;
 	if (connection.saveData) return false;
 	if (connection.effectiveType === "slow-2g" || connection.effectiveType === "2g") return false;
-	if (typeof connection.downlink === "number" && Number.isFinite(connection.downlink) && connection.downlink > 0 && connection.downlink < 0.5) {
-		return false;
-	}
-	return true;
+	return !(typeof connection.downlink === "number" && Number.isFinite(connection.downlink) && connection.downlink > 0 && connection.downlink < 0.5);
 }
 
-/**
- * Whether a video layer should be attempted. In automatic mode the system's
- * reduced-motion setting keeps the still background; an explicit pick plays.
- */
-export function shouldPlayVideo(choice: BackgroundChoice, environment: { connection?: NetworkInfo; reducedMotion?: boolean }): boolean {
-	if (!goodNetwork(environment.connection)) return false;
-	if (environment.reducedMotion && choice === "auto") return false;
-	return true;
-}
-
-export function customKindOf(file: { type: string; name: string }): CustomKind | undefined {
-	if (file.type.startsWith("image/")) return "image";
-	if (file.type.startsWith("video/")) return "video";
-	// Some systems report an empty type for uncommon extensions.
+export function isCustomImage(file: { type: string; name: string }): boolean {
+	if (file.type) return file.type.startsWith("image/");
 	const extension = file.name.toLowerCase().split(".").pop() ?? "";
-	if (["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"].includes(extension)) return "image";
-	if (["mp4", "webm", "mov", "m4v", "ogv"].includes(extension)) return "video";
-	return undefined;
+	return ["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "svg"].includes(extension);
+}
+
+export function normalizeBackgroundChoice(stored: string | null): BackgroundChoice {
+	switch (stored) {
+		case "nature":
+		case "abstract":
+		case "meadow":
+		case "custom":
+			return stored;
+		default:
+			// The previous "classic" still choice now uses the new still-image collection.
+			return "auto";
+	}
 }
 
 function readChoice(): BackgroundChoice {
 	try {
-		const stored = window.localStorage.getItem(CHOICE_KEY);
-		return CHOICES.includes(stored as BackgroundChoice) ? (stored as BackgroundChoice) : "auto";
+		return normalizeBackgroundChoice(window.localStorage.getItem(CHOICE_KEY));
 	} catch {
 		return "auto";
 	}
@@ -119,9 +105,9 @@ function persistChoice(choice: BackgroundChoice): void {
 function readLayout(): BackgroundLayout {
 	try {
 		const stored = window.localStorage.getItem(LAYOUT_KEY);
-		return LAYOUTS.includes(stored as BackgroundLayout) ? (stored as BackgroundLayout) : "landscape";
+		return LAYOUTS.includes(stored as BackgroundLayout) ? (stored as BackgroundLayout) : "full";
 	} catch {
-		return "landscape";
+		return "full";
 	}
 }
 
@@ -135,13 +121,10 @@ function persistLayout(layout: BackgroundLayout): void {
 
 export const background = createStore<BackgroundState>({
 	choice: typeof window === "undefined" ? "auto" : readChoice(),
-	layout: typeof window === "undefined" ? "landscape" : readLayout(),
+	layout: typeof window === "undefined" ? "full" : readLayout(),
 	custom: null,
 	loaded: typeof window === "undefined",
 });
-
-/** One random draw per page load: each visit picks a loop, moving around does not. */
-export const AUTO_RANDOM = Math.random();
 
 const DB_NAME = "vai-search-local";
 const STORE_NAME = "background";
@@ -149,7 +132,8 @@ const CUSTOM_KEY = "custom";
 
 interface StoredCustom {
 	blob: Blob;
-	kind: CustomKind;
+	kind: "image";
+	static?: true;
 	name: string;
 }
 
@@ -186,7 +170,7 @@ async function withStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStor
 
 async function readStoredCustom(): Promise<StoredCustom | undefined> {
 	const stored = await withStore<StoredCustom | undefined>("readonly", (store) => store.get(CUSTOM_KEY));
-	if (!stored || !(stored.blob instanceof Blob) || (stored.kind !== "image" && stored.kind !== "video") || typeof stored.name !== "string") {
+	if (!stored || !(stored.blob instanceof Blob) || stored.kind !== "image" || typeof stored.name !== "string") {
 		return undefined;
 	}
 	return stored;
@@ -200,24 +184,53 @@ function removeStoredCustom(): Promise<unknown> {
 	return withStore("readwrite", (store) => store.delete(CUSTOM_KEY));
 }
 
-function applyCustom(custom: CustomBackground | null): void {
+/** Decode one frame and resize large uploads before storing them locally. */
+async function stillImage(blob: Blob): Promise<Blob> {
+	const bitmap = await createImageBitmap(blob);
+	try {
+		const scale = Math.min(1, 2560 / Math.max(bitmap.width, bitmap.height));
+		const canvas = document.createElement("canvas");
+		canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+		canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+		const context = canvas.getContext("2d");
+		if (!context) throw new Error("Canvas is unavailable");
+		context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+		return await new Promise<Blob>((resolve, reject) => {
+			canvas.toBlob((image) => image ? resolve(image) : reject(new Error("Image encoding failed")), "image/webp", 0.88);
+		});
+	} finally {
+		bitmap.close();
+	}
+}
+
+function applyCustom(custom: CustomBackground | null, choice: BackgroundChoice): void {
 	const previous = background.get().custom;
+	background.set((state) => ({ ...state, custom, choice, loaded: true }));
 	if (previous && previous.url !== custom?.url) URL.revokeObjectURL(previous.url);
-	background.set((state) => ({ ...state, custom }));
 }
 
 async function restoreCustom(): Promise<void> {
 	let custom: CustomBackground | null = null;
 	try {
 		const stored = await readStoredCustom();
-		if (stored) custom = { url: URL.createObjectURL(stored.blob), kind: stored.kind, name: stored.name };
+		if (stored) {
+			// Images saved by the former picker may be animated. Decode one frame.
+			const blob = stored.static ? stored.blob : await stillImage(stored.blob);
+			custom = { url: URL.createObjectURL(blob), name: stored.name };
+		}
 	} catch {
-		// Private modes and blocked storage simply leave the built-in choices.
+		// A missing image or unavailable storage falls back to the built-in collection.
 	}
-	background.set((state) => ({ ...state, custom, loaded: true }));
+	const choice = background.get().choice;
+	if (choice === "custom" && !custom) {
+		persistChoice("auto");
+		applyCustom(null, "auto");
+	} else {
+		applyCustom(custom, choice);
+	}
 }
 
-if (typeof window !== "undefined") void restoreCustom();
+const customRestored = typeof window === "undefined" ? Promise.resolve() : restoreCustom();
 
 export function setBackground(choice: BackgroundChoice): void {
 	if (choice === "custom" && !background.get().custom) return;
@@ -233,31 +246,37 @@ export function setBackgroundLayout(layout: BackgroundLayout): void {
 
 export type CustomResult = "ok" | "type" | "size" | "storage";
 
-/** Saves a local picture or video as the custom backdrop; it never leaves this device. */
+/** Saves one still frame of a local picture. Its contents never leave the device. */
 export async function setCustomBackground(file: File): Promise<CustomResult> {
-	const kind = customKindOf(file);
-	if (!kind) return "type";
-	if (file.size > (kind === "image" ? MAX_IMAGE_BYTES : MAX_VIDEO_BYTES)) return "size";
+	if (!isCustomImage(file)) return "type";
+	if (file.size > MAX_IMAGE_BYTES) return "size";
+	await customRestored;
+	let blob: Blob;
 	try {
-		await writeStoredCustom({ blob: file, kind, name: file.name });
-		applyCustom({ url: URL.createObjectURL(file), kind, name: file.name });
+		blob = await stillImage(file);
+	} catch {
+		return "type";
+	}
+	try {
+		await writeStoredCustom({ blob, kind: "image", name: file.name, static: true });
+		applyCustom({ url: URL.createObjectURL(blob), name: file.name }, "custom");
+		persistChoice("custom");
 	} catch {
 		return "storage";
 	}
-	persistChoice("custom");
-	background.set((state) => ({ ...state, choice: "custom" }));
 	return "ok";
 }
 
-export async function clearCustomBackground(): Promise<void> {
+export async function clearCustomBackground(): Promise<"ok" | "storage"> {
+	await customRestored;
 	try {
 		await removeStoredCustom();
 	} catch {
-		// The choice still falls back even if the stored copy could not be removed.
+		return "storage";
 	}
-	applyCustom(null);
-	if (background.get().choice === "custom") {
-		persistChoice("auto");
-		background.set((state) => ({ ...state, choice: "auto" }));
-	}
+	const previous = background.get().choice;
+	const choice = previous === "custom" ? "auto" : previous;
+	if (choice !== previous) persistChoice(choice);
+	applyCustom(null, choice);
+	return "ok";
 }
