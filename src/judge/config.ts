@@ -93,7 +93,7 @@ function configured(env: Fields, id: ProviderId): ProviderConfig | undefined {
 	switch (id) {
 		case "typesafe": {
 			const apiKey = text(env, "TYPESAFE_API_KEY");
-			return apiKey
+			return apiKey && apiKey !== "unset"
 				? { provider: "typesafe", apiKey, baseUrl: text(env, "TYPESAFE_BASE_URL"), model: text(env, "TYPESAFE_MODEL") }
 				: undefined;
 		}

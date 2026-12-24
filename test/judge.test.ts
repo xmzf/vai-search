@@ -107,13 +107,58 @@ test("guarded: a model that fails hands the request to the heuristic", async (t)
 	assert.equal(intent.window.choice, "week");
 });
 
+test("a failing Jev route hands the request to the next provider (Clef)", async (t) => {
+	const calls = mockFetch(t, () => new Response(JSON.stringify({ error: { type: "payment_required" } }), { status: 402 }));
+	const clefRuns: { model: string; questions: Record<string, { type: string }> }[] = [];
+	const ai = {
+		run: async (model: string, inputs: unknown) => {
+			const body = inputs as { questions: Record<string, { type: string }> };
+			clefRuns.push({ model, questions: body.questions });
+			const answers: Record<string, unknown> = {};
+			for (const [key, question] of Object.entries(body.questions)) {
+				if (key === "window") answers[key] = { type: "choice", choice: "week", probabilities: { week: 1 }, confidence: 1 };
+				else if (key.startsWith("want_")) answers[key] = { type: "noul", noul: key === "want_yahoo" ? 0.9 : 0.1 };
+				else if (question.type === "choice") answers[key] = { type: "choice", choice: "c0", probabilities: { c0: 1 }, confidence: 1 };
+				else answers[key] = { type: "noul", noul: 0.5 };
+			}
+			return { answers, usage: {} };
+		},
+	};
+	const auto = guarded({ providers: [{ provider: "typesafe", apiKey: "test-key" }, { provider: "clef", ai }] });
+	const request = "what are people saying about tokio";
+	const intent = await auto.inferIntent({ request, candidates: buildCandidates(request), now: new Date("2026-12-21T00:00:00Z") });
+	assert.equal(calls.length, 3, "Jev was tried first, in its batches of 8 questions");
+	assert.equal(clefRuns.length, 1);
+	assert.equal(clefRuns[0]!.model, "@cf/cloudflare/clef");
+	assert.equal(Object.keys(clefRuns[0]!.questions).filter((key) => key.startsWith("want_")).length, 16);
+	assert.equal(intent.judge, "clef");
+	assert.equal(intent.window.choice, "week");
+	assert.equal(intent.sources.yahoo, 0.9);
+});
+
+test("an unauthorised or rejected Jev request also falls back to Clef", async (t) => {
+	mockFetch(t, () => new Response("unauthorized", { status: 401 }));
+	let runs = 0;
+	const ai = {
+		run: async () => {
+			runs += 1;
+			return { answers: {}, usage: {} };
+		},
+	};
+	const auto = guarded({ providers: [{ provider: "typesafe", apiKey: "bad-key" }, { provider: "clef", ai }] });
+	const intent = await auto.inferIntent({ request: "tokio", candidates: ["tokio"], now: new Date() });
+	assert.equal(runs, 1);
+	assert.equal(intent.judge, "clef");
+});
+
 test("a model judge asks one question per distinct source ask, not one per source", async (t) => {
 	const calls = mockFetch(t, (_url, call) => {
 		const body = JSON.parse(String(call.init.body)) as { questions: Record<string, { type: string }> };
-		const answers: Record<string, unknown> = { window: { type: "choice", choice: "any", probabilities: { any: 1 }, confidence: 1 } };
+		const answers: Record<string, unknown> = {};
 		for (const [key, question] of Object.entries(body.questions)) {
-			if (key.startsWith("want_")) answers[key] = { type: "noul", noul: key === "want_yahoo" ? 0.9 : 0.1 };
-			if (question.type === "choice" && (key === "query" || key === "entity")) {
+			if (key === "window") answers[key] = { type: "choice", choice: "any", probabilities: { any: 1 }, confidence: 1 };
+			else if (key.startsWith("want_")) answers[key] = { type: "noul", noul: key === "want_yahoo" ? 0.9 : 0.1 };
+			else if (question.type === "choice" && (key === "query" || key === "entity")) {
 				answers[key] = { type: "choice", choice: "c0", probabilities: { c0: 1 }, confidence: 1 };
 			}
 		}
@@ -122,10 +167,14 @@ test("a model judge asks one question per distinct source ask, not one per sourc
 	const auto = guarded({ providers: [{ provider: "typesafe", apiKey: "test-key" }] });
 	const request = "what are people saying about tokio";
 	const intent = await auto.inferIntent({ request, candidates: buildCandidates(request), now: new Date("2026-12-21T00:00:00Z") });
-	const body = JSON.parse(String(calls[0]!.init.body)) as { questions: Record<string, unknown> };
-	const wantKeys = Object.keys(body.questions).filter((key) => key.startsWith("want_"));
+	const bodies = calls.map((call) => JSON.parse(String(call.init.body)) as { questions: Record<string, unknown> });
+	// JevModel accepts at most 8 questions per request, so the 20 questions arrive in batches.
+	assert.equal(bodies.length, 3);
+	for (const body of bodies) assert.ok(Object.keys(body.questions).length <= 8);
+	const questions = Object.assign({}, ...bodies.map((body) => body.questions)) as Record<string, unknown>;
+	const wantKeys = Object.keys(questions).filter((key) => key.startsWith("want_"));
 	assert.equal(wantKeys.length, 16);
-	assert.ok(!Object.keys(body.questions).some((key) => key.startsWith("source_")));
+	assert.ok(!Object.keys(questions).some((key) => key.startsWith("source_")));
 	// Yahoo, DuckDuckGo, Brave and Mwmbl share one ask, so one answer covers all four.
 	assert.equal(intent.sources.yahoo, 0.9);
 	assert.equal(intent.sources.duckduckgo, intent.sources.yahoo);
@@ -159,23 +208,51 @@ test("a model judge skips source questions when the tab already fixed the source
 });
 
 test("span selection sends the candidates once, in the choice criteria", async (t) => {
-	const calls = mockFetch(t, () =>
-		new Response(
-			JSON.stringify({
-				answers: { span: { type: "choice", choice: "c1", probabilities: { c1: 1 }, confidence: 1 } },
-				usage: {},
-			}),
-			{ status: 200 },
-		),
-	);
+	const calls = mockFetch(t, (_url, call) => {
+		const body = JSON.parse(String(call.init.body)) as { questions: Record<string, { criteria: Record<string, string> }> };
+		const answers: Record<string, unknown> = {};
+		for (const [key, question] of Object.entries(body.questions)) {
+			if (!key.startsWith("span")) continue;
+			const options = Object.keys(question.criteria);
+			const choice = options[1] ?? options[0]!;
+			const probability = key === "span__0" ? 0.9 : 0.4;
+			answers[key] = { type: "choice", choice, probabilities: { [choice]: probability }, confidence: probability };
+		}
+		return new Response(JSON.stringify({ answers, usage: {} }), { status: 200 });
+	});
 	const auto = guarded({ providers: [{ provider: "typesafe", apiKey: "test-key" }] });
 	const spans = await auto.selectSpans({ request: "what is the tokio async runtime", sources: ["yahoo", "duckduckgo"] });
-	const body = JSON.parse(String(calls[0]!.init.body)) as {
+	const bodies = calls.map((call) => JSON.parse(String(call.init.body)) as {
 		state: Record<string, unknown>;
-		questions: { span: { criteria: Record<string, string> } };
-	};
-	assert.ok(!("candidateQueries" in body.state));
-	assert.equal(spans.queries.yahoo, body.questions.span.criteria.c1);
+		questions: Record<string, { criteria: Record<string, string> }>;
+	});
+	for (const body of bodies) assert.ok(!("candidateQueries" in body.state));
+	// JevModel accepts at most 20 options per choice, so a longer list is asked in balanced slices.
+	const slices = bodies.flatMap((body) => Object.values(body.questions));
+	assert.ok(slices.length > 1, "the candidates do not fit in one slice");
+	for (const slice of slices) assert.ok(Object.keys(slice.criteria).length <= 20);
+	const first = bodies[0]!.questions["span__0"]!.criteria;
+	assert.equal(spans.queries.yahoo, first.c1);
+	assert.equal(spans.queries.duckduckgo, spans.queries.yahoo);
+});
+
+test("typesafe rerank keeps each request within 8 questions and its own rows", async (t) => {
+	const calls = mockFetch(t, (_url, call) => {
+		const body = JSON.parse(String(call.init.body)) as { questions: Record<string, unknown> };
+		const answers: Record<string, unknown> = {};
+		for (const key of Object.keys(body.questions)) answers[key] = { type: "noul", noul: 0.5 };
+		return new Response(JSON.stringify({ answers, usage: {} }), { status: 200 });
+	});
+	const auto = guarded({ providers: [{ provider: "typesafe", apiKey: "test-key" }] });
+	const items = Array.from({ length: 9 }, (_, i) => ({ id: `i${i}`, source: "yahoo" as const, kind: "web" as const, title: `T${i}`, snippet: "s" }));
+	const scores = await auto.rerank("tokio", items);
+	assert.equal(calls.length, 2);
+	for (const call of calls) {
+		const body = JSON.parse(String(call.init.body)) as { state: { results: unknown[] }; questions: Record<string, unknown> };
+		assert.ok(Object.keys(body.questions).length <= 8);
+		assert.equal(body.state.results.length, Object.keys(body.questions).length);
+	}
+	assert.equal(Object.keys(scores).length, 9);
 });
 
 test("rerank clips snippets and keeps the per-row wording short", async (t) => {

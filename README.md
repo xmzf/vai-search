@@ -99,8 +99,11 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 | `SEARXNG_URL` | 文本 | VPS 网关的隧道地址，默认 `https://s-api.xmzf.space` |
 | `SEARXNG_KEY` | 密钥 | Worker 与网关共享的访问密钥（请求头 `x-vai-key`）。`.dev.vars` 里填，部署时 `--secrets-file .dev.vars` 上传 |
 | `RENGINE_TOKEN` | 密钥 | 热土引擎软件 Token（软件 `vAI_Search`，ID 94），用于换取登录 Key 和签名会话 Cookie；放在 `.dev.vars` / GitHub Actions Secrets，不进仓库 |
-| `AI` | Workers AI 绑定 | 决策模型判官跑在这里（`bindings.ai({ dev: { remote: true } })`），不需要密钥 |
-| `JEV_PROVIDERS` | 文本 | 判官模型链，按顺序回退：`clef,clef-flash`（Cloudflare 的开源决策模型） |
+| `AI` | Workers AI 绑定 | 兜底决策模型 Clef 跑在这里（`bindings.ai({ dev: { remote: true } })`），不需要密钥 |
+| `JEV_PROVIDERS` | 文本 | 判官模型链，按顺序回退：`typesafe,clef,clef-flash`（Jev 为主，Clef 兜底） |
+| `TYPESAFE_API_KEY` | 密钥 | JevModel 的 API Key（放在 `.dev.vars` / GitHub Actions Secrets，不进仓库） |
+| `TYPESAFE_BASE_URL` | 文本 | JevModel 端点前缀，默认 `https://jevmodel.org`（实际请求 `{base}/v1/systemone`） |
+| `TYPESAFE_MODEL` | 文本 | Jev 模型名，默认 `jev-1.14.0`（1× 免费层；`jev-latest` 同样映射到它） |
 | `AI_CACHE` | KV 绑定 | AI 答案跨机房复用；命名空间 `vai-search-ai-cache` |
 | `AI_LIMITS` | D1 绑定 | 原子计数：每个 IP 每日 10 次 AI 对话、每分钟 8 次突发限制、全站每日 200 次生成上限；搜索 10 秒突发计数与 Turnstile 凭证摘要；数据库 `vai-search-ai-limits` |
 | `SUMMARY_API_KEY` | 密钥 | 语言模型密钥（Lunora；放在 `.dev.vars`，占位值 `unset` 时 AI 功能关闭） |
@@ -117,7 +120,7 @@ Worker 的配置都在 `cloudflare.config.ts` 的 `env` 里：
 
 ## 自动部署
 
-推送到 `main` 后由 GitHub Actions 自动部署（`.github/workflows/deploy.yml`）：依次运行 `pnpm typecheck`、`pnpm test`、`pnpm build`，再用项目内的 `cf` 执行 `cf deploy --prebuilt --secrets-file .dev.vars`。仓库 Secrets 需要 `CLOUDFLARE_API_TOKEN`（Workers Scripts/KV/D1/Routes 权限的受限令牌）、`SEARXNG_KEY`、`SUMMARY_API_KEY`、`RENGINE_TOKEN`、`TURNSTILE_SITE_KEY`、`TURNSTILE_SECRET_KEY`、`SEARCH_VERIFICATION_SECRET`、`TYPESAFE_API_KEY`（占位 `unset`）。也可以本地手动 `pnpm deploy`。
+推送到 `main` 后由 GitHub Actions 自动部署（`.github/workflows/deploy.yml`）：依次运行 `pnpm typecheck`、`pnpm test`、`pnpm build`，再用项目内的 `cf` 执行 `cf deploy --prebuilt --secrets-file .dev.vars`。仓库 Secrets 需要 `CLOUDFLARE_API_TOKEN`（Workers Scripts/KV/D1/Routes 权限的受限令牌）、`SEARXNG_KEY`、`SUMMARY_API_KEY`、`RENGINE_TOKEN`、`TURNSTILE_SITE_KEY`、`TURNSTILE_SECRET_KEY`、`SEARCH_VERIFICATION_SECRET`、`TYPESAFE_API_KEY`（JevModel 的 Key，占位 `unset` 时会跳过 Jev 只用 Clef）。也可以本地手动 `pnpm deploy`。
 
 ## 热土账号登录
 
@@ -147,31 +150,33 @@ AI 历史在当前浏览器按热土账号与访客分开管理。登录状态�
 
 判官层是可插拔的。没有配置任何模型时，内置的**启发式判官**回答一切：它用规则判断时间窗口、该查哪些来源、把请求裁成关键词，并按词面覆盖度给结果打分（确定、零成本、即时）。配置模型后，模型先回答；模型未配置、失败或被限流时，**自动回退**到启发式，搜索永远不会因为模型而停下来。
 
-线上默认用的是 Cloudflare Workers AI 的**决策模型 Clef**（`@cf/cloudflare/clef` 27B 为主，`@cf/cloudflare/clef-flash` 9B 兜底，开源在 HuggingFace 的 `Cloudflare/clef*`）：它接受“状态 + 一组带类型的疑问（noul 是/否、choice 多选、score 打分）”，直接返回每个选项的概率，正是 System One 的方言。绑定在 `cloudflare.config.ts` 里：
+线上默认用 JevModel 托管的 **Jev 1.14**（System One 协议，`POST https://jevmodel.org/v1/systemone`，`model: jev-1.14.0`，1× 免费层；`jev-latest` 也映射到它）作为主判官，Cloudflare Workers AI 的 **Clef**（`@cf/cloudflare/clef` 27B 为主，`@cf/cloudflare/clef-flash` 9B 兜底）作为故障、额度或限流时的后备。模型链写在 `cloudflare.config.ts`：
 
 ```ts
 // cloudflare.config.ts（worker.env 内）
+JEV_PROVIDERS: bindings.text(process.env.JEV_PROVIDERS ?? "typesafe,clef,clef-flash"),
+TYPESAFE_API_KEY: bindings.secret(),                                   // .dev.vars / GitHub Secrets
+TYPESAFE_BASE_URL: bindings.text(process.env.TYPESAFE_BASE_URL ?? "https://jevmodel.org"),
+TYPESAFE_MODEL: bindings.text(process.env.TYPESAFE_MODEL ?? "jev-1.14.0"),
 AI: bindings.ai({ dev: { remote: true } }),
-JEV_PROVIDERS: bindings.text("clef,clef-flash"),
 ```
 
-实测（2026-12）：意图判断约 330–640 ms，逐来源选片段约 200–300 ms，相关性重排每通道约 200–670 ms。27B 的 `clef` 会把查询词裁成关键词（“how to write a async tcp server in rust” → `async tcp server in rust`）、给 `tomorrow` 选出 24 小时窗口、一次选 4–6 个来源；9B 的 `clef-flash` 快但常保留整句查询、只选 1 个来源，所以放在兜底。
+JevModel 对单次请求的限制是 **最多 8 个问题、每个 choice 最多 20 个选项、120 请求/分钟**，所以 `src/judge/systemone.ts` 的 `callTypeSafe` 会自动把问题按 8 题一批并行发送并合并答案与用量；超过 20 个选项的 choice（如选片段）拆成均衡的若干片（`name__0`、`name__1`…）再按概率合并，后续分片只带简短指令引用首个分片以省 token。`rerank` 在含 `typesafe` 的链上按 8 行一批（每批 `state.results` 只含本批结果），其余提供方仍按 40 行一批。
 
-免费版每天 10,000 神经元，所以判官调用做了几处瘦身：提问相同的来源合并成一题（23 题 → 16 题）；标签页或显式来源已经固定来源时，不再问来源题；选片段不再重复发送候选词；重排题干缩短，摘要截到 160 字；成功结果按请求缓存（意图与选片段 12 小时、重排 6 小时），重复搜索不再花额度。估算一次新搜索约 120–200 神经元（`clef` 约 50–80 次搜索/天，`clef-flash` 约 100–200 次/天）；用完后自动回退到启发式，搜索照常。
+实测（2026-12-24，JevModel `jev-latest`）：意图判断 3 次并行请求约 2.9 s、约 2.95k 输入 token；3 个来源的选片段 3 次请求约 2.1–4.9 s、约 1.9–3.6k token；3 条结果重排约 2.7 s、645 token；固定来源的标签页意图判断（2 题）约 1.8 s、575 token。JevModel 只按输入 token 计费、输出免费，免费层共 100k 输入 token，按一次完整搜索约 8–12k token 估算约能跑 8–10 次，用完后自动回退到 Clef；长期使用需在 jevmodel.org 购买 token 包。
+
+兜底的 Clef 实测（2026-12）：意图判断约 330–640 ms，逐来源选片段约 200–300 ms，相关性重排每通道约 200–670 ms。免费版每天 10,000 神经元，所以判官调用做了几处瘦身：提问相同的来源合并成一题（23 题 → 16 题）；标签页或显式来源已经固定来源时，不再问来源题；选片段不再重复发送候选词；重排题干缩短，摘要截到 160 字；成功结果按请求缓存（意图与选片段 12 小时、重排 6 小时），重复搜索不再花额度。估算一次新搜索约 120–200 神经元（`clef` 约 50–80 次搜索/天，`clef-flash` 约 100–200 次/天）；用完后自动回退到启发式，搜索照常。Jev 返回 402/429/5xx 时 `systemOne` 按链顺序切到 `clef` → `clef-flash`；全部失败时 `guarded()` 回退到启发式，搜索不会停。
 
 时间窗口只发给真的支持时间过滤的来源（`sources.ts` 的 `timeFilter`）：SearXNG 的 GitHub、Stack Overflow、arXiv、论文库等引擎带 `time_range` 会返回 0 条，因此它们不参与窗口过滤。
 
-想改用托管版 Jev（System One 协议，`POST {baseUrl}/v1/systemone`）时，在 `cloudflare.config.ts` 的 `env` 里加上并填上密钥再部署：
+想改用其他 System One 兼容端点或模型时，改 `cloudflare.config.ts` 的 `env` 或本地环境变量（`JEV_PROVIDERS`、`TYPESAFE_BASE_URL`、`TYPESAFE_MODEL`）再部署：
 
 ```ts
-// cloudflare.config.ts（worker.env 内）
-JEV_PROVIDERS: bindings.text("typesafe,clef"), // 启用的提供方，按顺序回退，逗号分隔
-TYPESAFE_API_KEY: bindings.secret(),               // 放在 .dev.vars 里，不要提交
-TYPESAFE_BASE_URL: bindings.text("https://…"),     // 可选：自建/兼容端点；默认 https://api.typesafe.ai
-TYPESAFE_MODEL: bindings.text("jev-latest"),       // 可选：模型名，默认 jev-latest
+// 示例：本地开发指向临时代理
+// JEV_PROVIDERS=typesafe,clef TYPESAFE_BASE_URL=http://127.0.0.1:8790 TYPESAFE_MODEL=jev-latest pnpm dev
 ```
 
-- 支持并已在配置解析中识别的提供方：`typesafe`（Jev，`TYPESAFE_API_KEY`）、`vercel`（Vercel AI Gateway，`AI_GATEWAY_API_KEY`）、`cloudflare`（Workers AI 绑定 `AI`，模型如 `typesafe/jev`、`@cf/cloudflare/clef`）、`clef` / `clef-flash`（同样走 `AI` 绑定）、`openai`（OpenAI Decisions，`OPENAI_API_KEY`）。别名与顺序写在 `src/judge/config.ts`。
+- 支持并已在配置解析中识别的提供方：`typesafe`（Jev / JevModel，`TYPESAFE_API_KEY`）、`vercel`（Vercel AI Gateway，`AI_GATEWAY_API_KEY`）、`cloudflare`（Workers AI 绑定 `AI`，模型如 `typesafe/jev`、`@cf/cloudflare/clef`）、`clef` / `clef-flash`（同样走 `AI` 绑定）、`openai`（OpenAI Decisions，`OPENAI_API_KEY`）。别名与顺序写在 `src/judge/config.ts`；`TYPESAFE_API_KEY` 为空或 `unset` 时 `typesafe` 自动跳过，链退化为 `clef,clef-flash`。
 - `/api/config` 会列出可用的模型；`POST /api/search` 可带 `m`（模型 id）指定某一个，不带则用整条链。
 - 验证：部署后访问 `https://s.xmzf.space/api/config`，`judge` 应从 `heuristic` 变成 `model`，`models` 出现对应条目；搜索事件的 `intent.judge` 会显示模型/提供方。
 

@@ -48,11 +48,11 @@ export default defineConfig({
 			// decision models) runs through this binding. No API key needed; the
 			// free plan's daily neuron allowance covers it.
 			AI: bindings.ai({ dev: { remote: true } }),
-			// The decision-model chain: clef (27B) is primary, clef-flash the
-			// fast 9B fallback. clef trims queries better and picks more sources.
-			// The environment variables are local-development overrides only;
-			// deployed values remain the defaults here.
-			JEV_PROVIDERS: bindings.text(process.env.JEV_PROVIDERS ?? "clef,clef-flash"),
+			// The decision-model chain: Jev (JevModel, System One) is primary;
+			// Clef 27B and the fast 9B Clef-flash are the fallbacks for outages,
+			// credit or rate limits. The environment variables are local-development
+			// overrides only; deployed values remain the defaults here.
+			JEV_PROVIDERS: bindings.text(process.env.JEV_PROVIDERS ?? "typesafe,clef,clef-flash"),
 			// The separate language model for AI answers: an OpenAI-compatible
 			// endpoint (Lunora; deepseek-v4.1-flash). The key is a secret in
 			// .dev.vars; the environment variables let local development point at a
@@ -61,8 +61,8 @@ export default defineConfig({
 			SUMMARY_BASE_URL: bindings.text(process.env.SUMMARY_BASE_URL ?? "https://api.uselunora.com/v1"),
 			SUMMARY_MODEL: bindings.text(process.env.SUMMARY_MODEL ?? "deepseek-v4.1-flash"),
 			TYPESAFE_API_KEY: bindings.secret(),
-			TYPESAFE_BASE_URL: bindings.text(process.env.TYPESAFE_BASE_URL ?? ""),
-			TYPESAFE_MODEL: bindings.text(process.env.TYPESAFE_MODEL ?? ""),
+			TYPESAFE_BASE_URL: bindings.text(process.env.TYPESAFE_BASE_URL ?? "https://jevmodel.org"),
+			TYPESAFE_MODEL: bindings.text(process.env.TYPESAFE_MODEL ?? "jev-1.14.0"),
 			// KV holds AI answers so the same question is written once and then
 			// served to everyone, from every colo.
 			AI_CACHE: bindings.kv({ id: "045a6ad1a70a4b68a7e631cb2260af4d" }),

@@ -32,6 +32,14 @@ test("an empty string is not a key, and a binding without run is not a binding",
 	assert.equal(judgeConfig({ JEV_PROVIDERS: "vercel", AI_GATEWAY_API_KEY: "   " }), undefined);
 });
 
+test("the unset placeholder is not a Jev credential", () => {
+	const ai = { run: async () => ({}) };
+	const config = judgeConfig({ JEV_PROVIDERS: "typesafe,clef", TYPESAFE_API_KEY: "unset", AI: ai });
+	assert.ok(config);
+	assert.deepEqual(config.providers.map((provider) => provider.provider), ["clef"]);
+	assert.deepEqual(missingCredentials({ JEV_PROVIDERS: "typesafe", TYPESAFE_API_KEY: "unset" }), ["TYPESAFE_API_KEY"]);
+});
+
 test("a provider nobody has heard of is a configuration error", () => {
 	assert.throws(() => judgeConfig({ JEV_PROVIDERS: "typesafe,wat" }), /unknown provider "wat"/);
 });

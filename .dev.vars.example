@@ -7,7 +7,8 @@ SEARXNG_KEY=
 # 热土引擎 unified identity software token ("vAI_Search"). Required for /auth/login.
 RENGINE_TOKEN=
 
-# Optional: a decision model that interprets requests and scores results (see "判官与 Jev 模型" in README.md).
+# Decision model (see "判官与 Jev 模型" in README.md): JevModel's Jev is primary,
+# with Cloudflare Clef as the built-in fallback. Put the JevModel API key here.
 # TYPESAFE_API_KEY=
 
 # Placeholder values so `cf deploy --secrets-file` has every declared secret.

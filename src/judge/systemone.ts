@@ -66,6 +66,9 @@ export class ProviderError extends Error {
 
 const TYPESAFE_BASE_URL = "https://api.typesafe.ai";
 const TYPESAFE_MODEL = "jev-latest";
+/** JevModel's System One endpoint accepts at most 8 questions and 20 options per choice. */
+const TYPESAFE_MAX_QUESTIONS = 8;
+const TYPESAFE_MAX_OPTIONS = 20;
 const VERCEL_URL = "https://ai-gateway.vercel.sh/v4/ai/evaluation-model";
 const VERCEL_MODEL = "typesafe-ai/jev";
 const CLOUDFLARE_MODEL = "typesafe/jev";
@@ -117,7 +120,85 @@ function normalise(provider: ProviderId, model: string, body: Partial<NativeResp
 	};
 }
 
-// TypeSafe: the reference dialect.
+type AskedQuestion = { name: string; question: Question };
+
+/**
+ * A choice with more options than the endpoint accepts is asked as several
+ * choice questions over consecutive slices of its criteria. The `__<n>`
+ * suffix marks the slices, which `callTypeSafe` folds back into one answer.
+ */
+function choiceParts(name: string, question: ChoiceQuestion): AskedQuestion[] {
+	const entries = Object.entries(question.criteria);
+	if (entries.length <= TYPESAFE_MAX_OPTIONS) return [{ name, question }];
+	const count = Math.ceil(entries.length / TYPESAFE_MAX_OPTIONS);
+	const size = Math.ceil(entries.length / count);
+	const parts: AskedQuestion[] = [];
+	for (let start = 0; start < entries.length; start += size) {
+		parts.push({
+			name: `${name}__${start / size}`,
+			question: {
+				type: "choice",
+				instructions: `${question.instructions} Only a subset of the options is shown here; choose the single best option among these.`,
+				criteria: Object.fromEntries(entries.slice(start, start + size)),
+			},
+		});
+	}
+	return parts;
+}
+
+/** The best option across slices of one split choice, with the option probabilities joined. */
+function mergeChoiceParts(parts: Answer[]): ChoiceAnswer | undefined {
+	const probabilities: Record<string, number> = {};
+	let best: ChoiceAnswer | undefined;
+	let bestProbability = -1;
+	for (const answer of parts) {
+		if (answer.type !== "choice") continue;
+		for (const [option, probability] of Object.entries(answer.probabilities ?? {})) probabilities[option] = probability;
+		const probability = answer.probabilities?.[answer.choice] ?? answer.confidence ?? 0;
+		if (probability > bestProbability) {
+			bestProbability = probability;
+			best = answer;
+		}
+	}
+	if (!best) return undefined;
+	return { type: "choice", choice: best.choice, probabilities, confidence: best.confidence };
+}
+
+/**
+ * Slices of one choice share a task. Only the first slice in a request carries
+ * the full instructions; the others point at it, so the wording is not billed
+ * once per slice. When a batch starts mid-way through a split, its first slice
+ * keeps the full instructions.
+ */
+function shareInstructions(batch: AskedQuestion[]): AskedQuestion[] {
+	const firstPart = new Map<string, string>();
+	for (const item of batch) {
+		const match = /^(.+)__(\d+)$/.exec(item.name);
+		if (!match) continue;
+		const base = match[1]!;
+		const index = Number(match[2]);
+		const current = firstPart.get(base);
+		if (current === undefined || index < Number(/__(\d+)$/.exec(current)![1])) firstPart.set(base, item.name);
+	}
+	return batch.map((item) => {
+		const match = /^(.+)__(\d+)$/.exec(item.name);
+		if (!match) return item;
+		const base = match[1]!;
+		const first = firstPart.get(base);
+		if (!first || first === item.name) return item;
+		return {
+			name: item.name,
+			question: {
+				type: "choice",
+				instructions: `Same task as question \`${first}\`; choose the single best option among these.`,
+				criteria: item.question.type === "choice" ? item.question.criteria : {},
+			},
+		};
+	});
+}
+
+// TypeSafe / JevModel: the reference dialect. Requests are split to the
+// endpoint's limits (at most 8 questions, 20 options per choice) and merged.
 async function callTypeSafe(
 	config: Extract<ProviderConfig, { provider: "typesafe" }>,
 	state: unknown,
@@ -126,8 +207,46 @@ async function callTypeSafe(
 ): Promise<SystemOneResponse> {
 	const model = config.model ?? TYPESAFE_MODEL;
 	const baseUrl = config.baseUrl?.trim().replace(/\/+$/, "") || TYPESAFE_BASE_URL;
-	const body = await postJson("typesafe", `${baseUrl}/v1/systemone`, { Authorization: `Bearer ${config.apiKey}` }, { state, model, questions }, signal);
-	return normalise("typesafe", model, body as Partial<NativeResponse>);
+	const asked = Object.entries(questions).flatMap(([name, question]) => (question.type === "choice" ? choiceParts(name, question) : [{ name, question }]));
+	const batches: AskedQuestion[][] = [];
+	for (let start = 0; start < asked.length; start += TYPESAFE_MAX_QUESTIONS) {
+		batches.push(asked.slice(start, start + TYPESAFE_MAX_QUESTIONS));
+	}
+	const responses = await Promise.all(
+		batches.map((batch) =>
+			postJson(
+				"typesafe",
+				`${baseUrl}/v1/systemone`,
+				{ Authorization: `Bearer ${config.apiKey}` },
+				{ state, model, questions: Object.fromEntries(shareInstructions(batch).map(({ name, question }) => [name, question])) },
+				signal,
+			),
+		),
+	);
+	const answers: Record<string, Answer> = {};
+	const split = new Map<string, Answer[]>();
+	const usage = { input_tokens: 0, output_tokens: 0 };
+	let reportedModel = model;
+	for (const raw of responses) {
+		const body = (raw ?? {}) as Partial<NativeResponse>;
+		if (body.model) reportedModel = body.model;
+		usage.input_tokens += body.usage?.input_tokens ?? 0;
+		usage.output_tokens += body.usage?.output_tokens ?? 0;
+		for (const [name, answer] of Object.entries(body.answers ?? {})) {
+			const part = /^(.+)__\d+$/.exec(name);
+			if (part) {
+				const base = part[1]!;
+				split.set(base, [...(split.get(base) ?? []), answer]);
+			} else {
+				answers[name] = answer;
+			}
+		}
+	}
+	for (const [name, parts] of split) {
+		const merged = mergeChoiceParts(parts);
+		if (merged) answers[name] = merged;
+	}
+	return { model: reportedModel, provider: "typesafe", answers, usage };
 }
 
 /** The binding reports upstream failures as thrown errors; recover an HTTP-like status from the message. */
@@ -326,9 +445,9 @@ function callProvider(
 	}
 }
 
-/** Failures worth retrying elsewhere: no credit, throttled, or the service is down. */
+/** Failures worth retrying elsewhere: a rejected or unauthorised request, no credit, throttled, or the service is down. */
 export function isProviderOutage(error: unknown): boolean {
-	return error instanceof ProviderError && (error.status === 402 || error.status === 429 || error.status >= 500);
+	return error instanceof ProviderError && (error.status === 400 || error.status === 401 || error.status === 403 || error.status === 402 || error.status === 422 || error.status === 429 || error.status >= 500);
 }
 
 /** Asks the provider chain; each fallback is tried once, in order, for outages only. */
@@ -575,8 +694,9 @@ export class ModelJudge implements Judge {
 
 	async rerank(request: string, items: RerankInput[], signal?: AbortSignal): Promise<Record<string, number>> {
 		const relevance: Record<string, number> = {};
+		const batchSize = this.config.providers.some((provider) => provider.provider === "typesafe") ? TYPESAFE_MAX_QUESTIONS : 40;
 		const batches: RerankInput[][] = [];
-		for (let i = 0; i < items.length; i += 40) batches.push(items.slice(i, i + 40));
+		for (let i = 0; i < items.length; i += batchSize) batches.push(items.slice(i, i + batchSize));
 		const responses = await Promise.all(
 			batches.map((batch) => {
 				const questions: Record<string, Question> = {};
