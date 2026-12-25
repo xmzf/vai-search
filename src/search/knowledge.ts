@@ -7,8 +7,9 @@
  */
 import { once, type LaneCache } from "./cache.ts";
 import { fetchJson, type FetchOptions } from "./fetch.ts";
+import { toSimplified, simplifiedChinese } from "./script.ts";
 import type { Infobox, InfoboxImage, InfoboxRelated } from "./searxng.ts";
-import { decodeEntities, hostOf, normalizeWhitespace } from "./text.ts";
+import { hostOf, normalizeWhitespace } from "./text.ts";
 
 /** Pictures on a card: the lead one, then others from the article. */
 const MAX_IMAGES = 6;
@@ -53,7 +54,7 @@ export function knowledgeLocale(language: string): KnowledgeLocale {
 	const tag = language === "auto" ? "en" : language;
 	const wiki = tag.slice(0, 2).toLowerCase();
 	const chinese = wiki === "zh";
-	const traditional = /hant|tw|hk|mo/i.test(tag);
+	const traditional = chinese && !simplifiedChinese(tag);
 	return {
 		wiki,
 		labels: chinese ? (traditional ? ["zh-hant", "zh-tw", "zh-hk", "zh", "en"] : ["zh-cn", "zh-hans", "zh", "zh-hant", "en"]) : [tag.toLowerCase(), wiki, "en"],
@@ -540,49 +541,12 @@ async function collect(box: Infobox, locale: KnowledgeLocale, signal: AbortSigna
 	return out;
 }
 
-// ---------------------------------------------------------------------------
-// Script
-// ---------------------------------------------------------------------------
-
-/** The words of one parsed paragraph, without what the parser put around them. */
-function paragraph(html: string): string {
-	return normalizeWhitespace(decodeEntities(html.replace(/<[^>]+>/g, "")));
-}
-
-/**
- * The same words in the script the reader asked for. Wikidata's Chinese and
- * the titles of articles are kept in the script their editors wrote them in,
- * so Wikipedia is asked to convert: handed a few lines to parse, it converts
- * them like any page text. One paragraph per string, so one request is enough.
- */
-async function reScript(lines: string[], locale: KnowledgeLocale, signal: AbortSignal): Promise<Map<string, string>> {
-	const unique = [...new Set(lines.map((line) => normalizeWhitespace(line)).filter(Boolean))];
-	const body = await fetchJson<{ parse?: { text?: string } }>(
-		wikiApi(locale, {
-			action: "parse",
-			contentmodel: "wikitext",
-			text: unique.join("\n\n"),
-			prop: "text",
-			disablelimitreport: "1",
-			disableeditsection: "1",
-			disabletoc: "1",
-			wrapoutputclass: "",
-		}),
-		step(signal),
-	);
-	const paragraphs = [...(body.parse?.text ?? "").matchAll(/<p>([\s\S]*?)<\/p>/g)].map((match) => paragraph(match[1] ?? ""));
-	// A line the parser took apart says nothing about which answer is whose: then nothing is converted.
-	if (paragraphs.length !== unique.length) return new Map();
-	return new Map(unique.map((line, index) => [line, paragraphs[index]!]));
-}
-
 /** The card's own words in the reader's script: its name, description, facts and the names it suggests. */
 async function localize(out: Infobox, locale: KnowledgeLocale, signal: AbortSignal): Promise<void> {
 	const facts = out.attributes ?? [];
 	const related = out.related ?? [];
-	const converted = await reScript(
+	const converted = await toSimplified(
 		[out.title, out.subtitle ?? "", ...facts.map((fact) => fact.value), ...related.flatMap((item) => [item.title, item.description ?? ""])],
-		locale,
 		signal,
 	);
 	const inScript = (line: string) => converted.get(normalizeWhitespace(line)) ?? line;

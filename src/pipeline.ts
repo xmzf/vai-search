@@ -22,6 +22,7 @@ import { freshnessScore, isStale, publication } from "./search/freshness.ts";
 import { enrichKnowledge } from "./search/knowledge.ts";
 import { mergeItems } from "./search/merge.ts";
 import type { RankedItem } from "./search/rank.ts";
+import { toSimplified, simplifiedChinese } from "./search/script.ts";
 import { searchSearxng, type Infobox, type SearxngConfig, type SearxngResponse } from "./search/searxng.ts";
 import {
 	DEFAULT_SOURCE_IDS,
@@ -37,7 +38,7 @@ import {
 	type VerticalId,
 	type WindowId,
 } from "./search/sources.ts";
-import { hostOf } from "./search/text.ts";
+import { hostOf, normalizeWhitespace } from "./search/text.ts";
 import { engineError, type EngineError, type EngineQuery, type RawResult } from "./search/types.ts";
 import { MAX_PAGE } from "./api/search-protocol.ts";
 
@@ -395,23 +396,36 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 		let failure: LaneError | undefined;
 		if (items.length > 0) {
 			try {
-				const relevance = await deps.judge.rerank(
-					retrievalRequest,
-					items.map((item) => ({
-						id: item.id,
-						source: item.source,
-						kind: item.kind,
-						title: item.title,
-						snippet: item.snippet,
-						author: item.author,
-						publisher: item.publisher,
-						meta: item.meta,
-					})),
-					signal,
-				);
+				// Meanwhile, for a reader who writes simplified characters, the titles of a
+				// Chinese Wikipedia lane are converted. The card keeps the article's own title.
+				const converting =
+					lane.direct === "wikipedia" && simplifiedChinese(language)
+						? toSimplified(
+								items.map((item) => item.title),
+								signal,
+							).catch(() => undefined)
+						: undefined;
+				const [relevance, converted] = await Promise.all([
+					deps.judge.rerank(
+						retrievalRequest,
+						items.map((item) => ({
+							id: item.id,
+							source: item.source,
+							kind: item.kind,
+							title: item.title,
+							snippet: item.snippet,
+							author: item.author,
+							publisher: item.publisher,
+							meta: item.meta,
+						})),
+						signal,
+					),
+					converting,
+				]);
 				for (const item of items) {
 					item.relevance = relevance[item.id] ?? 0;
 					item.ranked = true;
+					if (converted) item.title = converted.get(normalizeWhitespace(item.title)) ?? item.title;
 				}
 			} catch (error) {
 				failure = toLaneError(error);

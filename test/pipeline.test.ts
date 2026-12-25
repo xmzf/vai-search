@@ -210,6 +210,60 @@ test("a search Wikipedia refuses is reported as a failure, not as an encyclopedi
 	assert.deepEqual(out.items, []);
 });
 
+/** The Chinese Wikipedia as a simplified-Chinese reader meets it: titles kept in traditional characters. */
+function chineseWikipedia(convert: (line: string) => string): Responder {
+	const base = backend();
+	return (url, call) => {
+		if (url.hostname !== "zh.wikipedia.org") return base(url, call);
+		if (url.searchParams.has("text")) {
+			// Asked to parse a few lines, it returns them converted, one paragraph each.
+			return Response.json({ parse: { title: "API", text: url.searchParams.get("text")!.split("\n\n").map((line) => `<p>${convert(line)}\n</p>`).join("") } });
+		}
+		return Response.json({
+			query: {
+				pages: [
+					{ pageid: 1, index: 1, title: "蔣中正", fullurl: "https://zh.wikipedia.org/wiki/蔣中正", extract: "蔣中正，字介石，譜名周泰，學名志清，浙江奉化人。歷任黃埔軍校校長、國民革命軍總司令、國民政府主席、行政院院長、軍事委員會委員長、中國國民黨總裁。1928年北伐成功後，領導國民政府對日抗戰。" },
+					{ pageid: 2, index: 2, title: "蔣經國", fullurl: "https://zh.wikipedia.org/wiki/蔣經國", extract: "蔣經國，蔣中正之子，中華民國政治人物。" },
+				],
+			},
+		});
+	};
+}
+
+test("titles kept in traditional characters reach a simplified-Chinese reader converted, while the judge scores", async (t) => {
+	const calls = mockFetch(t, chineseWikipedia((line) => line.replaceAll("蔣中正", "蒋介石").replaceAll("蔣經國", "蒋经国")));
+	// A model judge knows the two scripts name the same person; the rule-based one judges by characters.
+	const judge = new HeuristicJudge();
+	judge.rerank = async (_request, items) => Object.fromEntries(items.map((item, index) => [item.id, 0.95 - index * 0.3]));
+	const out = await runSearch(deps({ judge }), { request: "蒋介石", sources: ["wikipedia"], language: "zh-CN" });
+	assert.deepEqual(out.items.map((item) => item.title), ["蒋介石", "蒋经国"]);
+	// The addresses stay those of the articles.
+	assert.deepEqual(
+		out.items.map((item) => item.url),
+		["https://zh.wikipedia.org/wiki/蔣中正", "https://zh.wikipedia.org/wiki/蔣經國"],
+	);
+	// Both titles went in one request; the card's own words are converted separately.
+	const conversions = calls.filter((call) => call.url.searchParams.has("text")).map((call) => call.url.searchParams.get("text"));
+	assert.deepEqual(conversions, ["蔣中正\n\n蔣經國", "蔣中正"]);
+	// The card is looked up under the article's own title, and shown in the reader's.
+	const lookup = calls.find((call) => call.url.searchParams.get("prop")?.includes("description"));
+	assert.equal(lookup?.url.searchParams.get("titles"), "蔣中正");
+	assert.equal(out.meta.infobox[0]?.title, "蒋介石");
+
+	// A reader of English Wikipedia is asked for nothing of the kind.
+	calls.length = 0;
+	mockFetch(t, backend());
+	await runSearch(deps(), { request: "einstein", sources: ["wikipedia"], language: "en" });
+	assert.ok(!calls.some((call) => call.url.searchParams.has("text")));
+});
+
+test("a conversion that fails leaves the titles as the articles are named", async (t) => {
+	mockFetch(t, (url, call) => (url.searchParams.has("text") ? new Response("down", { status: 500 }) : chineseWikipedia((line) => line)(url, call)));
+	const out = await runSearch(deps(), { request: "蒋介石", sources: ["wikipedia"], language: "zh-CN" });
+	assert.deepEqual(out.items.map((item) => item.title), ["蔣中正", "蔣經國"]);
+	assert.ok(out.lanes.every((lane) => lane.error === undefined));
+});
+
 test("without the backend only the engines the Worker reaches itself are searched", async (t) => {
 	mockFetch(t, backend());
 	const out = await runSearch(deps({ searxng: undefined }), { request: "einstein", sources: ["wikipedia", "yahoo", "duckduckgo"], language: "en" });

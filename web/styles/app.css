@@ -1924,8 +1924,11 @@ body:has(dialog[open]) {
 	aspect-ratio: 8 / 3;
 }
 
+/* Four pictures: two rows of two, in the shape photos usually come. */
+
 .mosaic[data-count="4"] {
-	aspect-ratio: 1 / 1;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	aspect-ratio: 3 / 2;
 }
 
 .mosaic:not([data-count="5"]) .mosaic-tile:first-child {
@@ -1966,9 +1969,8 @@ body:has(dialog[open]) {
 	grid-area: facts;
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	/* The cards fill the height of the pictures beside them, whatever count there is. */
-	grid-auto-rows: 1fr;
-	align-self: stretch;
+	/* Compact cards, set midway beside the pictures rather than stretched to their height. */
+	align-self: center;
 	gap: 12px;
 	margin: 0;
 	padding: 0;
@@ -1978,9 +1980,9 @@ body:has(dialog[open]) {
 .entity-fact {
 	display: flex;
 	flex-direction: column;
-	gap: 10px;
+	gap: 8px;
 	min-width: 0;
-	min-height: 108px;
+	min-height: 84px;
 	padding: 14px 16px;
 	border-radius: var(--shape-lg);
 	background: var(--field-surface);
@@ -2004,6 +2006,10 @@ body:has(dialog[open]) {
 	-webkit-line-clamp: 3;
 	overflow: hidden;
 	overflow-wrap: anywhere;
+}
+
+.entity-fact-value > span {
+	display: block;
 }
 
 .entity-fact-value a {
@@ -3474,9 +3480,19 @@ body:has(dialog[open]) {
 		padding: 12px 14px;
 	}
 
-	/* Four pictures in a square read better than five slivers on a phone. */
+	/* Up to four pictures in square cells: a face cropped to a wide strip is no face. */
 	.mosaic {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.mosaic[data-count="3"] {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		aspect-ratio: 3 / 1;
+	}
+
+	.mosaic[data-count="4"],
+	.mosaic[data-count="5"] {
+		aspect-ratio: 1 / 1;
 	}
 
 	.mosaic-tile:first-child {

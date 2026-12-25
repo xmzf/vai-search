@@ -7,6 +7,7 @@
 import { fetchJson, statusError } from "./fetch.ts";
 import { hostOf, normalizeDate, normalizeWhitespace, stripTags, truncate } from "./text.ts";
 import { engineError } from "./types.ts";
+import { simplifiedChinese } from "./script.ts";
 import type { DirectEngineId } from "./sources.ts";
 import type { EngineQuery, RawResult } from "./types.ts";
 import { searchYahoo } from "./yahoo.ts";
@@ -18,7 +19,7 @@ async function wikipedia(query: EngineQuery, signal?: AbortSignal): Promise<RawR
 	const language = query.language === "auto" ? "en" : query.language;
 	const wiki = language.slice(0, 2);
 	// Mainland readers write simplified characters; Wikipedia converts its mixed script when asked.
-	const simplified = wiki === "zh" && !/hant|tw|hk|mo/i.test(language);
+	const simplified = simplifiedChinese(language);
 	const params = new URLSearchParams({
 		action: "query",
 		format: "json",

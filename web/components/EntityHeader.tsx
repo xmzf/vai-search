@@ -17,6 +17,12 @@ function larger(src: string): string {
 	return /\/(4\d\d|5\d\d|800|960)px-/.test(src) ? src.replace(/\/\d+px-/, "/1280px-") : src;
 }
 
+/** A Chinese date is written with its place after it; the two read better on lines of their own. */
+function factLines(value: string): string[] {
+	const lines = /^\d/.test(value) ? value.split("，") : [value];
+	return lines.length <= 3 ? lines : [value];
+}
+
 /**
  * What a search is about, above its results: the name, what it is, pictures
  * and the facts that identify it. Wide screens keep the story in the panel
@@ -73,15 +79,15 @@ export function EntityHeader({ box }: { box: Infobox }) {
 					{facts.slice(0, CARDS).map((fact) => (
 						<li class="entity-fact" key={fact.label}>
 							<span class="entity-fact-label">{fact.label}</span>
-							<span class="entity-fact-value">
-								{fact.url ? (
-									<a href={fact.url} target="_blank" rel="noopener noreferrer">
-										{fact.value}
-									</a>
-								) : (
-									fact.value
-								)}
-							</span>
+								<span class="entity-fact-value">
+									{fact.url ? (
+										<a href={fact.url} target="_blank" rel="noopener noreferrer">
+											{fact.value}
+										</a>
+									) : (
+										factLines(fact.value).map((line) => <span key={line}>{line}</span>)
+									)}
+								</span>
 						</li>
 					))}
 				</ul>
