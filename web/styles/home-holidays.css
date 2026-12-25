@@ -106,7 +106,7 @@
 	display: block;
 	width: 48px;
 	height: 48px;
-	border-radius: var(--shape-medium);
+	border-radius: var(--shape-md);
 }
 
 @media (hover: hover) {
@@ -117,7 +117,7 @@
 
 .home-snow-button:focus-visible {
 	outline-color: var(--holiday-spark);
-	border-radius: var(--shape-medium);
+	border-radius: var(--shape-md);
 }
 
 .home-snow-scene {
