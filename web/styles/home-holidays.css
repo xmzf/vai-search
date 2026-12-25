@@ -1,0 +1,212 @@
+/* Seasonal treatments on the home wordmark and backdrop. */
+
+.home[data-holiday="christmas"] {
+	--holiday-ink: light-dark(#315d56, #e6f6ed);
+	--holiday-spark: light-dark(#157263, #bbf4e0);
+}
+
+.home.is-full[data-holiday="christmas"] {
+	--holiday-ink: #e6f6ed;
+	--holiday-spark: #bbf4e0;
+}
+
+.home[data-holiday="new-year"] {
+	--holiday-ink: light-dark(#785329, #ffe6b8);
+	--holiday-spark: light-dark(#94591f, #ffd291);
+}
+
+.home.is-full[data-holiday="new-year"] {
+	--holiday-ink: #ffe6b8;
+	--holiday-spark: #ffd291;
+}
+
+.home[data-holiday] .home-title {
+	position: relative;
+}
+
+.home[data-holiday] .home-title .wordmark-ai {
+	color: var(--holiday-ink);
+}
+
+.home-holiday-sparks {
+	position: absolute;
+	inset: 0;
+	color: var(--holiday-spark);
+	pointer-events: none;
+}
+
+.home-holiday-sparks::before,
+.home-holiday-sparks::after {
+	position: absolute;
+	content: "";
+	aspect-ratio: 1;
+	background: currentColor;
+	clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
+}
+
+.home-holiday-sparks::before {
+	top: 8%;
+	right: -18%;
+	width: 14%;
+}
+
+.home-holiday-sparks::after {
+	top: 59%;
+	left: -14%;
+	width: 8%;
+	opacity: .85;
+}
+
+.home[data-holiday="christmas"] .home-holiday-sparks::before {
+	width: 16%;
+	background: linear-gradient(currentColor, currentColor) center / 1.5px 100% no-repeat,
+		linear-gradient(60deg, transparent 46%, currentColor 47% 53%, transparent 54%),
+		linear-gradient(-60deg, transparent 46%, currentColor 47% 53%, transparent 54%);
+	clip-path: circle(49%);
+}
+
+.home .home-still-holiday {
+	object-position: 62% 69%;
+}
+
+.home[data-holiday="new-year"]:not(.is-full) .home-still-holiday {
+	object-position: 62% bottom;
+}
+
+.home.is-full .home-still-holiday {
+	object-position: 74% center;
+}
+
+@media (max-width: 600px) {
+	.home.is-full[data-holiday="new-year"] .home-still-holiday {
+		object-position: 80% center;
+	}
+}
+
+/* These images already leave room for the foreground, so their scrim can be softer. */
+.home.is-full[data-holiday] .home-backdrop:has(.home-still-holiday.is-ready)::after {
+	background: linear-gradient(
+		to bottom,
+		rgb(9 15 29 / 48%),
+		rgb(9 15 29 / 13%) 31%,
+		rgb(9 15 29 / 16%) 61%,
+		rgb(9 15 29 / 59%)
+	);
+}
+
+/* The button sits above the search field so the field acts as a ledge. */
+.home-snow-stack {
+	position: absolute;
+	inset-block-end: calc(100% + 1px);
+	inset-inline-end: clamp(24px, 8%, 52px);
+}
+
+.home-snow-button {
+	position: relative;
+	display: block;
+	width: 48px;
+	height: 48px;
+	border-radius: var(--shape-medium);
+}
+
+@media (hover: hover) {
+	.home-snow-button:hover {
+		background: color-mix(in srgb, var(--holiday-spark) 13%, transparent);
+	}
+}
+
+.home-snow-button:focus-visible {
+	outline-color: var(--holiday-spark);
+	border-radius: var(--shape-medium);
+}
+
+.home-snow-scene {
+	position: absolute;
+	inset: 0;
+	pointer-events: none;
+}
+
+.home-snow-ball {
+	--snow-fill: radial-gradient(ellipse at 30% 22%, #fff 15%, #edf8ff 53%, #bbd7e7);
+	position: absolute;
+	left: 50%;
+	transform: translateX(-50%);
+	border: 1px solid #a7c3d6;
+	border-radius: 50%;
+	background: var(--snow-fill);
+	box-shadow: 0 2px 4px rgb(15 31 54 / 22%);
+}
+
+.home-snow-preview {
+	bottom: 1px;
+	display: grid;
+	place-items: center;
+	width: 25px;
+	height: 25px;
+	color: #275a5e;
+	font: 700 17px/1 var(--font-sans);
+}
+
+.home-snow-base,
+.home-snow-middle,
+.home-snow-head {
+	animation: home-snow-drop var(--duration-medium) var(--easing-decelerated);
+}
+
+.home-snow-base {
+	bottom: 0;
+	width: 28px;
+	height: 20px;
+}
+
+.home-snow-middle {
+	bottom: 14px;
+	width: 22px;
+	height: 18px;
+}
+
+.home-snow-head {
+	bottom: 27px;
+	width: 16px;
+	height: 15px;
+	background: radial-gradient(circle at 35% 42%, #324857 0 1px, transparent 1.4px),
+		radial-gradient(circle at 65% 42%, #324857 0 1px, transparent 1.4px),
+		radial-gradient(circle at 54% 63%, #c35633 0 1.3px, transparent 1.7px),
+		var(--snow-fill);
+}
+
+.home-snow-scarf {
+	position: absolute;
+	bottom: 26px;
+	left: calc(50% - 8px);
+	width: 16px;
+	height: 4px;
+	border-radius: var(--shape-full);
+	background: #c14654;
+	transform: rotate(-8deg);
+}
+
+.home-snow-scarf::after {
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	width: 4px;
+	height: 8px;
+	content: "";
+	border-radius: inherit;
+	background: inherit;
+	transform: rotate(-18deg);
+}
+
+@keyframes home-snow-drop {
+	from {
+		opacity: 0;
+		transform: translate(-50%, -5px) scale(.88);
+	}
+}
+
+@media (pointer: coarse) and (max-width: 800px) {
+	.home-search:has(.searchbox.is-editing) .home-snow-stack {
+		display: none;
+	}
+}

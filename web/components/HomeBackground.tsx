@@ -2,17 +2,21 @@ import { useEffect, useState } from "preact/hooks";
 import { MEADOW_VIDEO, VIDEO_LOAD_TIMEOUT, background, goodNetwork, resolveWallpaper, type NetworkInfo } from "../backgrounds.ts";
 import { useStore } from "../store.ts";
 
-/** A single still image. An unavailable image leaves the backdrop's gradient visible. */
-function StillBackground({ src }: { src: string }) {
+/** Load one still at a time. If both sources fail, the gradient stays visible. */
+function StillBackground({ src, fallback }: { src: string; fallback?: string }) {
 	const [ready, setReady] = useState(false);
+	const [failed, setFailed] = useState(false);
 	return (
 		<img
-			class={`home-still${ready ? " is-ready" : ""}`}
-			src={src}
+			class={`home-still${fallback && !failed ? " home-still-holiday" : ""}${ready ? " is-ready" : ""}`}
+			src={failed && fallback ? fallback : src}
 			alt=""
 			decoding="async"
 			onLoad={() => setReady(true)}
-			onError={() => setReady(false)}
+			onError={() => {
+				setReady(false);
+				setFailed(true);
+			}}
 		/>
 	);
 }
@@ -48,15 +52,16 @@ function MeadowVideo() {
 }
 
 /** Draw once per home visit and keep the choice stable as other controls change. */
-export function HomeBackground() {
+export function HomeBackground({ holidayWallpaper }: { holidayWallpaper?: string }) {
 	const { choice, custom, loaded } = useStore(background, (state) => state);
 	const [random] = useState(Math.random);
 	const waitingCustom = choice === "custom" && !loaded;
-	const src = waitingCustom ? undefined : choice === "custom" && custom ? custom.url : resolveWallpaper(choice, random);
+	const still = waitingCustom ? undefined : choice === "custom" && custom ? custom.url : resolveWallpaper(choice, random);
+	const src = holidayWallpaper ?? still;
 
 	return (
 		<div class="home-backdrop" aria-hidden="true">
-			{src && <StillBackground key={src} src={src} />}
+			{src && <StillBackground key={src} src={src} fallback={holidayWallpaper ? still : undefined} />}
 			{choice === "meadow" && <MeadowVideo />}
 		</div>
 	);
