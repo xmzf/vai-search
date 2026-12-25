@@ -79,5 +79,5 @@ export function App() {
 		return <><Results key={searchKey(current.params)} params={current.params} /><VerificationDialog /></>;
 	}
 	const ai = current.name === "search" && current.params.vertical === "ai";
-	return <Home key={String(ai)} ai={ai} />;
+	return <Home key={String(ai)} ai={ai} showHoliday={pathname === "/"} />;
 }

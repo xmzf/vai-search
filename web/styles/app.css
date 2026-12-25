@@ -258,10 +258,6 @@
 	-webkit-tap-highlight-color: transparent;
 }
 
-.searchbox-large {
-	max-width: 688px;
-}
-
 .searchbox-field {
 	display: flex;
 	align-items: center;
@@ -602,6 +598,12 @@
 
 .home-title .wordmark {
 	font-size: clamp(76px, 8vw, 104px);
+}
+
+.home-search {
+	position: relative;
+	width: 100%;
+	max-width: 688px;
 }
 
 .home .footer {

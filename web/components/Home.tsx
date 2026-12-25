@@ -3,10 +3,12 @@ import { AiHistory } from "./AiHistory.tsx";
 import { AccountMenu } from "./AccountMenu.tsx";
 import { Footer } from "./Footer.tsx";
 import { HomeBackground } from "./HomeBackground.tsx";
+import { HomeSnowStack } from "./HomeSnowStack.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
 import { Wordmark } from "./Wordmark.tsx";
 import { background } from "../backgrounds.ts";
+import { useHomeHoliday } from "../home-holidays.ts";
 import { setTheme, useT } from "../prefs.ts";
 import { follow } from "../router.ts";
 import { useStore } from "../store.ts";
@@ -16,12 +18,14 @@ function switchTheme() {
 	setTheme(dark ? "light" : "dark");
 }
 
-export function Home({ ai = false }: { ai?: boolean }) {
+export function Home({ ai = false, showHoliday = false }: { ai?: boolean; showHoliday?: boolean }) {
 	const t = useT();
-	const layout = useStore(background, (state) => state.layout);
+	const { choice, layout } = useStore(background, (state) => state);
+	const holiday = useHomeHoliday();
+	const activeHoliday = showHoliday && choice === "auto" ? holiday : undefined;
 	return (
-		<div class={`home${layout === "full" ? " is-full" : ""}`}>
-			<HomeBackground />
+		<div class={`home${layout === "full" ? " is-full" : ""}`} data-holiday={activeHoliday?.id}>
+			<HomeBackground holidayWallpaper={activeHoliday?.wallpaper} />
 			<header class="home-top">
 				<a {...follow("/about")} class="text-button">
 					{t("footer.about")}
@@ -43,8 +47,12 @@ export function Home({ ai = false }: { ai?: boolean }) {
 			<main class="home-main">
 				<h1 class="home-title">
 					<Wordmark />
+					{activeHoliday && <span class="home-holiday-sparks" aria-hidden="true" />}
 				</h1>
-				<SearchBox size="large" query="" initialMode={ai ? "ai" : "all"} />
+				<div class="home-search">
+					<SearchBox size="large" query="" initialMode={ai ? "ai" : "all"} />
+					{activeHoliday?.id === "christmas" && <HomeSnowStack />}
+				</div>
 			</main>
 			<Footer home />
 		</div>

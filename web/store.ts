@@ -32,6 +32,12 @@ export function createStore<T>(initial: T): Store<T> {
  */
 export function useStore<T, U>(store: Store<T>, select: (state: T) => U): U {
 	const [, rerender] = useReducer((count: number) => count + 1, 0);
-	useEffect(() => store.subscribe(() => rerender(0)), [store]);
-	return select(store.get());
+	const snapshot = store.get();
+	useEffect(() => {
+		const unsubscribe = store.subscribe(() => rerender(0));
+		// A fast async update can land between the initial render and subscription.
+		if (!Object.is(snapshot, store.get())) rerender(0);
+		return unsubscribe;
+	}, [store]);
+	return select(snapshot);
 }

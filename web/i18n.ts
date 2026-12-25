@@ -179,7 +179,7 @@ const M = {
 	"background.nature": { "zh-CN": "自然风景", en: "Nature" },
 	"background.abstract": { "zh-CN": "抽象艺术", en: "Abstract art" },
 	"background.meadow": { "zh-CN": "草原视频（手动）", en: "Meadow video (manual)" },
-	"background.auto.note": { "zh-CN": "每次打开首页随机选一张壁纸，视频仅在手动选择后播放。", en: "A random still each home visit. Video plays only when selected." },
+	"background.auto.note": { "zh-CN": "首页自动选用静态壁纸，视频仅在手动选择后播放。", en: "The homepage picks a still wallpaper automatically. Video plays only when selected." },
 	"background.custom": { "zh-CN": "本机图片", en: "Local image" },
 	"background.custom.choose": { "zh-CN": "选择图片", en: "Choose an image" },
 	"background.custom.replace": { "zh-CN": "更换", en: "Replace" },
@@ -188,6 +188,11 @@ const M = {
 	"background.custom.type": { "zh-CN": "请选择浏览器支持的有效图片。", en: "Choose a valid, supported image." },
 	"background.custom.size": { "zh-CN": "图片大小不能超过 20 MB。", en: "Images must be 20 MB or smaller." },
 	"background.custom.storage": { "zh-CN": "无法更新本机图片，请检查浏览器存储。", en: "Could not update the image. Check browser storage." },
+
+	"holiday.snow.add": { "zh-CN": "堆一个雪球", en: "Add a snowball" },
+	"holiday.snow.reset": { "zh-CN": "重新堆雪人", en: "Build another snowman" },
+	"holiday.snow.progress": { "zh-CN": "已堆 {count} 个雪球，共需 3 个。", en: "{count} of 3 snowballs stacked." },
+	"holiday.snow.complete": { "zh-CN": "雪人堆好了！", en: "Your snowman is ready!" },
 
 	"footer.about": { "zh-CN": "关于", en: "About" },
 	"footer.privacy": { "zh-CN": "搜索不被记录", en: "Searches are not logged" },
