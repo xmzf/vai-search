@@ -8,7 +8,7 @@
 import { once, type LaneCache } from "./cache.ts";
 import { fetchJson, type FetchOptions } from "./fetch.ts";
 import type { Infobox, InfoboxImage, InfoboxRelated } from "./searxng.ts";
-import { hostOf, normalizeWhitespace } from "./text.ts";
+import { decodeEntities, hostOf, normalizeWhitespace } from "./text.ts";
 
 /** Pictures on a card: the lead one, then others from the article. */
 const MAX_IMAGES = 6;
@@ -529,11 +529,70 @@ async function collect(box: Infobox, locale: KnowledgeLocale, signal: AbortSigna
 			// Wikidata describes a subject in the reader's own script; the article's
 			// short description is not always converted to it. Otherwise the article's own wins.
 			if (details.subtitle && (locale.variant || !out.subtitle)) out.subtitle = details.subtitle;
+			// The name as the reader's language writes it: "蒋介石", where the article is titled "蔣中正".
+			const name = locale.variant ? firstName(entity.labels, locale.labels.slice(0, 2)) : undefined;
+			if (name) out.title = name;
 			if (details.attributes) out.attributes = details.attributes;
 			if (details.related) out.related = details.related;
 		}
 	}
+	if (locale.variant) await soft(localize(out, locale, signal));
 	return out;
+}
+
+// ---------------------------------------------------------------------------
+// Script
+// ---------------------------------------------------------------------------
+
+/** The words of one parsed paragraph, without what the parser put around them. */
+function paragraph(html: string): string {
+	return normalizeWhitespace(decodeEntities(html.replace(/<[^>]+>/g, "")));
+}
+
+/**
+ * The same words in the script the reader asked for. Wikidata's Chinese and
+ * the titles of articles are kept in the script their editors wrote them in,
+ * so Wikipedia is asked to convert: handed a few lines to parse, it converts
+ * them like any page text. One paragraph per string, so one request is enough.
+ */
+async function reScript(lines: string[], locale: KnowledgeLocale, signal: AbortSignal): Promise<Map<string, string>> {
+	const unique = [...new Set(lines.map((line) => normalizeWhitespace(line)).filter(Boolean))];
+	const body = await fetchJson<{ parse?: { text?: string } }>(
+		wikiApi(locale, {
+			action: "parse",
+			contentmodel: "wikitext",
+			text: unique.join("\n\n"),
+			prop: "text",
+			disablelimitreport: "1",
+			disableeditsection: "1",
+			disabletoc: "1",
+			wrapoutputclass: "",
+		}),
+		step(signal),
+	);
+	const paragraphs = [...(body.parse?.text ?? "").matchAll(/<p>([\s\S]*?)<\/p>/g)].map((match) => paragraph(match[1] ?? ""));
+	// A line the parser took apart says nothing about which answer is whose: then nothing is converted.
+	if (paragraphs.length !== unique.length) return new Map();
+	return new Map(unique.map((line, index) => [line, paragraphs[index]!]));
+}
+
+/** The card's own words in the reader's script: its name, description, facts and the names it suggests. */
+async function localize(out: Infobox, locale: KnowledgeLocale, signal: AbortSignal): Promise<void> {
+	const facts = out.attributes ?? [];
+	const related = out.related ?? [];
+	const converted = await reScript(
+		[out.title, out.subtitle ?? "", ...facts.map((fact) => fact.value), ...related.flatMap((item) => [item.title, item.description ?? ""])],
+		locale,
+		signal,
+	);
+	const inScript = (line: string) => converted.get(normalizeWhitespace(line)) ?? line;
+	out.title = inScript(out.title);
+	if (out.subtitle) out.subtitle = inScript(out.subtitle);
+	for (const fact of facts) fact.value = inScript(fact.value);
+	for (const item of related) {
+		item.title = inScript(item.title);
+		if (item.description) item.description = inScript(item.description);
+	}
 }
 
 /** True when the lookup added something worth remembering for the next person who asks. */
@@ -559,7 +618,7 @@ export interface KnowledgeDeps {
  */
 export async function enrichKnowledge(box: Infobox, language: string, deps: KnowledgeDeps = {}): Promise<Infobox> {
 	const locale = knowledgeLocale(language);
-	const key = ["knowledge", "v1", locale.wiki, locale.variant ?? "", box.title].join("|");
+	const key = ["knowledge", "v2", locale.wiki, locale.variant ?? "", box.title].join("|");
 	return once(key, async () => {
 		try {
 			const hit = await deps.cache?.get(key);

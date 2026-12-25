@@ -425,10 +425,8 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 			const error = failure ?? (engineFailed ? { reason: "blocked" as const, message: `${definition.label} did not answer` } : undefined);
 			return { type: "lane", source, items, stale: staleCount.get(source) ?? 0, searchMs, scoreMs, ...(error ? { error } : {}) } satisfies LaneEvent;
 		});
-		const meta = !constrained && !input.from && !input.to ? output.meta : {
-			...output.meta,
-			infobox: output.meta.infobox.filter((box) => events.some((event) => event.items.some((item) => item.url === box.url))),
-		};
+		// A card stays only when its article is among the rows asked for here, and is what they are about.
+		const meta: LaneMeta = { ...output.meta, infobox: output.meta.infobox.filter((box) => isTheSubject(box, items)) };
 		// The Wikipedia card is filled in from the article and Wikidata while
 		// the judge scores; rows never wait for it.
 		if (meta.infobox[0] && lane.direct === "wikipedia") {
@@ -533,7 +531,7 @@ function fetchLane(deps: PipelineDeps, lane: Lane, query: EngineQuery, signal?: 
 	// Bump the version whenever what a lane stores changes shape, so rows
 	// cached under the previous layout are not served.
 	const key = [
-		"v2",
+		"v3",
 		lane.id,
 		query.language,
 		query.timeRange ?? "any",
@@ -564,10 +562,21 @@ function fetchLane(deps: PipelineDeps, lane: Lane, query: EngineQuery, signal?: 
 			throw engineError("unavailable", "SearXNG is not configured");
 		}
 		// Lanes are cached by query, engine and window; recent windows expire sooner.
+		// One that came back empty is not kept, or a quiet minute at an engine would last for hours.
 		const ttl = query.timeRange ? { day: 600, week: 1800, month: 3600, year: 3600 }[query.timeRange] : 6 * 3600;
-		await deps.cache?.put(key, JSON.stringify(output), ttl);
+		if (output.items.length > 0) await deps.cache?.put(key, JSON.stringify(output), ttl);
 		return output;
 	});
+}
+
+/** How sure the judge must be that an article is what a search was about before it is given a card. */
+const CARD_RELEVANCE = 0.5;
+
+/** Whether the card's article is among a lane's rows and is what the search was about. */
+function isTheSubject(box: Infobox, items: RankedItem[]): boolean {
+	const row = items.find((item) => item.url === box.url);
+	// A lane the judge could not score keeps the head of its list.
+	return row !== undefined && (!row.ranked || row.relevance >= CARD_RELEVANCE);
 }
 
 /** The lead Wikipedia article, as the panel an infobox engine would provide. */

@@ -6,6 +6,7 @@
  */
 import { fetchJson, statusError } from "./fetch.ts";
 import { hostOf, normalizeDate, normalizeWhitespace, stripTags, truncate } from "./text.ts";
+import { engineError } from "./types.ts";
 import type { DirectEngineId } from "./sources.ts";
 import type { EngineQuery, RawResult } from "./types.ts";
 import { searchYahoo } from "./yahoo.ts";
@@ -46,6 +47,9 @@ async function wikipedia(query: EngineQuery, signal?: AbortSignal): Promise<RawR
 		headers: { "accept-language": `${language},${wiki};q=0.9` },
 		signal,
 	});
+	// A search the API refused is reported inside a successful response; taken for an answer,
+	// it would look like an encyclopedia with nothing to say.
+	if (body.error) throw engineError("invalid", `Wikipedia did not run the search (${body.error.code ?? "error"})`);
 	const pages = [...(body.query?.pages ?? [])].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
 	return pages.flatMap((page) => {
 		const url = page.fullurl ?? page.canonicalurl;
@@ -67,6 +71,7 @@ async function wikipedia(query: EngineQuery, signal?: AbortSignal): Promise<RawR
 
 interface WikipediaResponse {
 	query?: { pages?: WikipediaPage[] };
+	error?: { code?: string };
 }
 
 interface WikipediaPage {

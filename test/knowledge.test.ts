@@ -160,6 +160,11 @@ function wikimedia(url: URL): Response | undefined {
 			},
 		});
 	}
+	// Handed lines to parse, Wikipedia returns them in the script asked for, one paragraph each.
+	if (chinese && action === "parse" && url.searchParams.has("text")) {
+		const convert = (line: string) => line.replaceAll("愛", "爱").replaceAll("國", "国");
+		return Response.json({ parse: { title: "API", text: url.searchParams.get("text")!.split("\n\n").map((line) => `<p>${convert(line)}\n</p>`).join("") } });
+	}
 	// A parsed page names its pictures without the namespace.
 	if (url.hostname.endsWith(".wikipedia.org") && action === "parse") {
 		return Response.json({ parse: { title: PAGE, images: ["Albert_Einstein_Head_cleaned.jpg", "Commons-logo.svg", "Tiny.png", "Einstein_1921.jpg"] } });
@@ -225,11 +230,13 @@ test("the card picks up its description, pictures, facts and related cards, and 
 	assert.match(card.related?.[0]?.url ?? "", /^https:\/\/en\.wikipedia\.org\/wiki\/Hermann_Einstein$/);
 	assert.equal(card.id, CARD.id);
 	assert.equal(puts.length, 1, "a card that learned something is kept");
-	assert.match(puts[0]!, /^knowledge\|v1\|en\|\|Albert Einstein\|604800$/);
+	assert.match(puts[0]!, /^knowledge\|v2\|en\|\|Albert Einstein\|604800$/);
 
 	// The same subject again is answered from the cache, without asking anyone.
 	await enrichKnowledge(CARD, "en", { cache });
-	assert.equal(calls.length, asked);
+			assert.equal(calls.length, asked);
+	// Nothing is asked to convert text for a reader whose script is the one the APIs already answer in.
+	assert.ok(!calls.some((call) => call.url.searchParams.has("text")));
 });
 
 test("a lookup that learns nothing is not kept, and a failing API costs the card nothing", async (t) => {
@@ -257,4 +264,38 @@ test("a reader who asked for simplified Chinese gets the description written in 
 		{ label: "出生", value: "1879年3月14日，Ulm" },
 		{ label: "逝世", value: "1955年4月18日，Princeton" },
 	]);
+	// No Chinese name is recorded either, so the article keeps its own title.
+	assert.equal(chinese.title, "阿尔伯特·爱因斯坦");
+});
+
+test("text the APIs keep in another Chinese script comes to a simplified-Chinese reader converted", async (t) => {
+	const calls = mockFetch(t, async (url) => {
+		const response = wikimedia(url);
+		if (url.searchParams.get("props")?.startsWith("claims") !== true) return response ?? new Response(`unexpected request: ${url.href}`, { status: 500 });
+		// The name is recorded under the simplified label, in traditional characters.
+		return Response.json({ entities: { Q42: { ...PHYSICIST, labels: { "zh-cn": { value: "愛因斯坦" }, en: { value: "Albert Einstein" } } } } });
+	});
+	const chinese = await enrichKnowledge({ ...CARD, id: "https://zh.wikipedia.org/x", url: "https://zh.wikipedia.org/x", title: "阿爾伯特·愛因斯坦" }, "zh-CN");
+	assert.equal(chinese.title, "爱因斯坦");
+	// The whole card went in one request, as paragraphs.
+	const conversion = calls.filter((call) => call.url.searchParams.has("text"));
+	assert.equal(conversion.length, 1);
+	assert.equal(conversion[0]!.url.searchParams.get("variant"), "zh-cn");
+	const lines = conversion[0]!.url.searchParams.get("text")!.split("\n\n");
+	assert.equal(lines[0], "愛因斯坦");
+	assert.ok(lines.includes("理论物理学家"));
+	// The fact values go along: place names come from Wikidata too.
+	assert.ok(lines.includes("1879年3月14日，Ulm"));
+});
+
+test("a parse that does not come back one paragraph per string leaves the card as it was", async (t) => {
+	mockFetch(t, (url) => {
+		const response = wikimedia(url);
+		if (!url.searchParams.has("text")) return response ?? new Response(`unexpected request: ${url.href}`, { status: 500 });
+		// The parser took the lines for a list.
+		return Response.json({ parse: { title: "API", text: "<ul><li>愛因斯坦</li></ul>" } });
+	});
+	const chinese = await enrichKnowledge({ ...CARD, id: "https://zh.wikipedia.org/x", url: "https://zh.wikipedia.org/x", title: "阿尔伯特·爱因斯坦" }, "zh-CN");
+	assert.equal(chinese.title, "阿尔伯特·爱因斯坦");
+	assert.equal(chinese.subtitle, "理论物理学家");
 });

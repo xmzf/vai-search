@@ -183,6 +183,33 @@ test("the Wikipedia card is filled in from the article while its rows are scored
 	assert.equal(out.meta.infobox[0]?.thumbnail, "https://upload.wikimedia.org/wikipedia/commons/d/d3/Albert_Einstein_Head_cleaned.jpg");
 });
 
+test("an article the judge finds unrelated to the search gets no card", async (t) => {
+	// Asked about something it has nothing on, the encyclopedia still answers with some article.
+	mockFetch(t, backend());
+	const judge = new HeuristicJudge();
+	judge.rerank = async () => ({ "wikipedia:wikipedia:1": 0.02 });
+	const input: SearchInput = { request: "durable objects", sources: ["wikipedia"], language: "en" };
+	const out = await runSearch(deps({ judge }), input);
+	assert.equal(out.items.length, 1);
+	assert.deepEqual(out.meta.infobox, []);
+
+	// A judge that could not score at all does not take the card away with it.
+	judge.rerank = async () => {
+		throw new Error("judge down");
+	};
+	const unscored = await runSearch(deps({ judge }), input);
+	assert.ok(unscored.lanes[0]?.error);
+	assert.equal(unscored.meta.infobox[0]?.title, "Albert Einstein");
+});
+
+test("a search Wikipedia refuses is reported as a failure, not as an encyclopedia with nothing to say", async (t) => {
+	const base = backend();
+	mockFetch(t, (url, call) => (url.hostname === "en.wikipedia.org" ? Response.json({ error: { code: "ratelimited" } }) : base(url, call)));
+	const out = await runSearch(deps(), { request: "einstein", sources: ["wikipedia"], language: "en" });
+	assert.equal(out.lanes[0]?.error?.reason, "invalid");
+	assert.deepEqual(out.items, []);
+});
+
 test("without the backend only the engines the Worker reaches itself are searched", async (t) => {
 	mockFetch(t, backend());
 	const out = await runSearch(deps({ searxng: undefined }), { request: "einstein", sources: ["wikipedia", "yahoo", "duckduckgo"], language: "en" });
@@ -267,6 +294,20 @@ test("a repeated search is answered from the cache, without asking anyone", asyn
 	const second = await runSearch(deps({ cache }), input);
 	assert.equal(calls.length, asked);
 	assert.deepEqual(second.items.map((item) => item.url), first.items.map((item) => item.url));
+});
+
+test("a lane that came back empty is asked again, not remembered as empty", async (t) => {
+	let answers = false;
+	const calls = mockFetch(t, (url, call) => backend(answers ? {} : { duckduckgo: [] })(url, call));
+	const cache = memoryLaneCache();
+	const input: SearchInput = { request: QUERY, language: "en", sources: ["duckduckgo"] };
+	const first = await runSearch(deps({ cache }), input);
+	assert.ok(first.lanes[0]?.error, "the engine did not answer the first time");
+
+	answers = true;
+	const second = await runSearch(deps({ cache }), input);
+	assert.equal(to(calls, "/search").length, 2);
+	assert.deepEqual(second.lanes[0]?.items.map((item) => item.url), [ON_TOPIC.url, OFF_TOPIC.url]);
 });
 
 test("the source table is whole: unique ids, a transport each, a default for every tab", () => {
