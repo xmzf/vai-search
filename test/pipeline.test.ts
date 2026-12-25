@@ -158,6 +158,31 @@ test("the lead Wikipedia article also becomes the knowledge panel", async (t) =>
 	]);
 });
 
+test("the Wikipedia card is filled in from the article while its rows are scored", async (t) => {
+	const base = backend();
+	mockFetch(t, (url, call) => {
+		// What the knowledge lookup asks for; everything else is the plain search above.
+		if (url.hostname === "en.wikipedia.org" && url.searchParams.get("prop")?.includes("description")) {
+			return Response.json({
+				query: {
+					pages: [
+						{
+							title: "Albert Einstein",
+							description: "German-born theoretical physicist",
+							thumbnail: { source: "https://upload.wikimedia.org/wikipedia/commons/d/d3/Albert_Einstein_Head_cleaned.jpg", width: 800, height: 990 },
+						},
+					],
+				},
+			});
+		}
+		return base(url, call);
+	});
+	const out = await runSearch(deps(), { request: "einstein", sources: ["wikipedia"], language: "en" });
+	assert.equal(out.items.length, 1);
+	assert.equal(out.meta.infobox[0]?.subtitle, "German-born theoretical physicist");
+	assert.equal(out.meta.infobox[0]?.thumbnail, "https://upload.wikimedia.org/wikipedia/commons/d/d3/Albert_Einstein_Head_cleaned.jpg");
+});
+
 test("without the backend only the engines the Worker reaches itself are searched", async (t) => {
 	mockFetch(t, backend());
 	const out = await runSearch(deps({ searxng: undefined }), { request: "einstein", sources: ["wikipedia", "yahoo", "duckduckgo"], language: "en" });

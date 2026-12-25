@@ -4,9 +4,11 @@ import type { IconName } from "../icons.ts";
 import { crumbs, compact, formatAge, imageUrl, initial } from "../format.ts";
 import type { Lang, MessageKey } from "../i18n.ts";
 import { prefs, useT } from "../prefs.ts";
+import { follow } from "../router.ts";
 import { useStore } from "../store.ts";
 import type { RankedItem } from "../../src/search/rank.ts";
 import { hostOf } from "../../src/search/text.ts";
+import type { SiteGroup } from "../search/sitelinks.ts";
 
 type Translate = (key: MessageKey, vars?: Record<string, string | number>) => string;
 
@@ -59,7 +61,7 @@ function Favicon({ item, site }: { item: RankedItem; site: string }) {
 }
 
 /** One result: the site, the title, what the page is about, and a few facts. */
-export function ResultRow({ item }: { item: RankedItem }) {
+export function ResultRow({ item, sitelinks, siteMore }: { item: RankedItem; sitelinks?: SiteGroup; siteMore?: string }) {
 	const t = useT();
 	const lang = useStore(prefs, (state) => state.lang);
 	// The engine's own name for the site when it gave one ("Cloudflare Developer Docs"), else the host.
@@ -68,7 +70,8 @@ export function ResultRow({ item }: { item: RankedItem }) {
 	// A paper's date line already carries its year; the bare year chip would only repeat it.
 	const details = facts(item, lang, t).filter(([icon, text]) => !(age && icon === "calendar_month" && /^\d{4}$/.test(text)));
 	const [imageFailed, setImageFailed] = useState(false);
-	const thumbnail = !imageFailed && item.kind === "news" && item.thumbnail ? imageUrl(item.thumbnail) : undefined;
+	// A still beside the text suits a story or an article page; pictures and videos have their own cards.
+	const thumbnail = !imageFailed && item.kind !== "image" && item.kind !== "video" && item.thumbnail ? imageUrl(item.thumbnail) : undefined;
 
 	return (
 		<article class={`result${thumbnail ? " result-with-thumbnail" : ""}`}>
@@ -87,6 +90,26 @@ export function ResultRow({ item }: { item: RankedItem }) {
 				<a class="result-thumbnail" href={item.url} target="_blank" rel="noopener noreferrer" tabIndex={-1} aria-hidden="true">
 					<img src={thumbnail} onError={() => setImageFailed(true)} alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
 				</a>
+			)}
+			{sitelinks && sitelinks.links.length > 0 && (
+				<nav class="sitelinks" aria-label={t("result.sitelinks", { site: sitelinks.site })}>
+					<ul class="sitelink-list">
+						{sitelinks.links.map((link) => (
+							<li class="sitelink" key={link.url}>
+								<a href={link.url} target="_blank" rel="noopener noreferrer">
+									<span class="sitelink-title">{link.title}</span>
+									<span class="sitelink-snippet">{link.snippet}</span>
+									<Icon name="chevron_right" size={20} />
+								</a>
+							</li>
+						))}
+					</ul>
+					{siteMore && (
+						<a {...follow(siteMore)} class="text-button sitelink-more">
+							{t("result.siteMore", { site: sitelinks.site })}
+						</a>
+					)}
+				</nav>
 			)}
 			{(age || details.length > 0) && (
 				<ul class="result-facts">

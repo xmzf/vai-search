@@ -16,6 +16,8 @@ const WIKIPEDIA_LIMIT = 1500;
 async function wikipedia(query: EngineQuery, signal?: AbortSignal): Promise<RawResult[]> {
 	const language = query.language === "auto" ? "en" : query.language;
 	const wiki = language.slice(0, 2);
+	// Mainland readers write simplified characters; Wikipedia converts its mixed script when asked.
+	const simplified = wiki === "zh" && !/hant|tw|hk|mo/i.test(language);
 	const params = new URLSearchParams({
 		action: "query",
 		format: "json",
@@ -38,6 +40,7 @@ async function wikipedia(query: EngineQuery, signal?: AbortSignal): Promise<RawR
 		pilimit: "max",
 		inprop: "url",
 		origin: "*",
+		...(simplified ? { variant: "zh-cn" } : {}),
 	});
 	const body = await fetchJson<WikipediaResponse>(`https://${wiki}.wikipedia.org/w/api.php?${params}`, {
 		headers: { "accept-language": `${language},${wiki};q=0.9` },

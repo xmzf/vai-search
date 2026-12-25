@@ -19,14 +19,37 @@ export interface SearxngConfig {
 	key: string;
 }
 
+/** A picture the card can show; `src` is a size the image route can relay. */
+export interface InfoboxImage {
+	src: string;
+	width: number;
+	height: number;
+}
+
+/** Another thing readers of a card go on to look up. */
+export interface InfoboxRelated {
+	title: string;
+	url?: string;
+	/** One line on what it is. */
+	description?: string;
+	thumbnail?: string;
+}
+
 /** Summary box from the knowledge engines (Wikipedia, Wikidata...). */
 export interface Infobox {
 	id: string;
 	title: string;
+	/** One line under the title: what the thing is. */
+	subtitle?: string;
 	content: string;
+	/** The lead picture, when there is one. */
 	thumbnail?: string | null;
+	/** The lead picture first, then other pictures of the subject. */
+	images?: InfoboxImage[];
 	url?: string | null;
-	attributes?: { label: string; value: string }[];
+	/** `url` turns the value into a link. */
+	attributes?: { label: string; value: string; url?: string }[];
+	related?: InfoboxRelated[];
 }
 
 export interface SearxngResponse {

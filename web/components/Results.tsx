@@ -1,14 +1,17 @@
 import { Fragment } from "preact";
-import { MAX_PAGE } from "../../src/api/search-protocol.ts";
 import { useMemo, useState } from "preact/hooks";
+import { MAX_PAGE } from "../../src/api/search-protocol.ts";
 import { Icon } from "./Icon.tsx";
 import { AccountMenu } from "./AccountMenu.tsx";
 import { AiOverview } from "./AiOverview.tsx";
 import { AiPage } from "./AiPage.tsx";
+import { EntityHeader } from "./EntityHeader.tsx";
 import { FilterBar } from "./FilterBar.tsx";
 import { Footer } from "./Footer.tsx";
 import { ImageGrid } from "./ImageGrid.tsx";
 import { KnowledgePanel } from "./KnowledgePanel.tsx";
+import { NewsCards } from "./NewsCards.tsx";
+import { RailModules } from "./RailModules.tsx";
 import { ResultRow } from "./ResultRow.tsx";
 import { SearchBox } from "./SearchBox.tsx";
 import { SettingsMenu } from "./SettingsMenu.tsx";
@@ -20,13 +23,27 @@ import { prefs, useT } from "../prefs.ts";
 import { useStore } from "../store.ts";
 import { follow, searchHref, type SearchParams } from "../router.ts";
 import { visible, type LaneState } from "../search/session.ts";
+import { groupSites } from "../search/sitelinks.ts";
+import { useWide } from "../search/viewport.ts";
 import { useSearch } from "../search/use-search.ts";
+import type { Infobox } from "../../src/search/searxng.ts";
+import type { RankedItem } from "../../src/search/rank.ts";
 import type { SourceId } from "../../src/search/sources.ts";
 
 /** Rows before the picture strip on the "all" tab, and how much of each kind that tab shows. */
 const STRIP_AFTER = 3;
 const HEADLINES_IN_ALL = 3;
+/** The newest reports fill a row of cards once enough of them brought a picture. */
+const HEADLINES_AS_CARDS = 5;
 const VIDEOS_IN_ALL = 4;
+/** What the rail beside the results holds when no subject claims it. */
+const PACK_IN_RAIL = 6;
+const CLIPS_IN_RAIL = 3;
+
+/** A card that knows more than a name and one line opens the page; a thin one stays beside the results. */
+function opensThePage(box: Infobox): boolean {
+	return (box.images?.length ?? 0) >= 2 || (box.attributes?.length ?? 0) >= 2;
+}
 
 const SILENT: Record<string, MessageKey> = {
 	blocked: "lane.silent.blocked",
@@ -46,6 +63,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 	const state = useSearch(params, attempt);
 	const t = useT();
 	const lang = useStore(prefs, (preferences) => preferences.lang);
+	const wide = useWide();
 	const [showOffTopic, setShowOffTopic] = useState(false);
 	const view = useMemo(() => visible(state), [state]);
 
@@ -54,12 +72,15 @@ function ResultsPage({ params }: { params: SearchParams }) {
 	const images = all.filter((item) => item.kind === "image");
 	const videos = all.filter((item) => item.kind === "video");
 	const mixed = params.vertical === "all";
-	// On the "all" tab the newest reports lead, then the rest by relevance, a few pictures in between and videos at the end.
-	const headlines = mixed ? news.slice(0, HEADLINES_IN_ALL) : [];
+	// On the "all" tab the newest reports lead: as a row of cards where they brought pictures, as rows otherwise.
+	const newest = mixed ? news.slice(0, HEADLINES_AS_CARDS) : [];
+	const asCards = newest.length >= 2 && newest.filter((item) => item.thumbnail).length >= 2;
+	const headlines = asCards ? newest : mixed ? news.slice(0, HEADLINES_IN_ALL) : [];
 	const rest = all.filter((item) => item.kind !== "image" && item.kind !== "video" && !headlines.includes(item));
-	const firstRows = rest.slice(0, STRIP_AFTER);
-	const laterRows = rest.slice(STRIP_AFTER);
-	const showStrip = images.length > 0;
+	// A site with several pages here shows a few of them under its own page.
+	const placed = groupSites(rest);
+	const firstRows = placed.rows.slice(0, STRIP_AFTER);
+	const laterRows = placed.rows.slice(STRIP_AFTER);
 
 	const waiting = state.status === "searching";
 	const finished = state.status === "done";
@@ -70,9 +91,28 @@ function ResultsPage({ params }: { params: SearchParams }) {
 	const knowledge = mixed || params.vertical === "web"
 		? state.infobox.find((box) => !view.offTopic.some((item) => item.url === box.url))
 		: undefined;
+	const entity = knowledge && opensThePage(knowledge) ? knowledge : undefined;
+	// Beside the results: the subject's story, or else the pictures and videos that have nowhere better.
+	const side = wide && !knowledge
+		? { images: images.length >= 3 ? images.slice(0, PACK_IN_RAIL) : [], videos: videos.slice(0, CLIPS_IN_RAIL) }
+		: undefined;
+	const showStrip = images.length > 0 && !side?.images.length;
+	const showVideos = videos.length > 0 && !side?.videos.length;
+	const gallery = params.vertical === "images" || params.vertical === "videos";
 
 	const pageHref = (page: number) => searchHref({ ...params, page });
 	const more = params.page < MAX_PAGE && (state.more ?? all.length >= 8);
+	const row = (item: RankedItem) => {
+		const group = placed.groups.get(item.id);
+		return (
+			<ResultRow
+				key={item.id}
+				item={item}
+				sitelinks={group}
+				siteMore={group ? searchHref({ ...params, q: `site:${group.site} ${params.q}`, page: 1 }) : undefined}
+			/>
+		);
+	};
 
 	return (
 		<div class="page">
@@ -91,7 +131,8 @@ function ResultsPage({ params }: { params: SearchParams }) {
 				</div>
 			)}
 
-			<div class={`results${params.vertical === "images" || params.vertical === "videos" ? " results-wide" : ""}`}>
+			<div class={`results${gallery ? " results-wide" : ""}${entity ? " has-entity" : ""}`}>
+				{entity && <EntityHeader box={entity} />}
 				<main class="results-main">
 					{state.corrections.length > 0 && (
 						<p class="corrections">
@@ -103,6 +144,9 @@ function ResultsPage({ params }: { params: SearchParams }) {
 							))}
 						</p>
 					)}
+
+					{/* Without room for a rail, a thin card sits at the top of the results. */}
+					{!wide && knowledge && !entity && <KnowledgePanel box={knowledge} brief />}
 
 					<AiOverview state={state} params={params} />
 
@@ -148,15 +192,11 @@ function ResultsPage({ params }: { params: SearchParams }) {
 											<Icon name="chevron_right" size={18} />
 										</a>
 									</header>
-									{headlines.map((item) => (
-										<ResultRow key={item.id} item={item} />
-									))}
+									{asCards ? <NewsCards items={headlines} /> : headlines.map(row)}
 								</section>
 							)}
 							<div class="result-list">
-								{firstRows.map((item) => (
-									<ResultRow key={item.id} item={item} />
-								))}
+								{firstRows.map(row)}
 								{showStrip && (
 									<section aria-label={t("section.images")}>
 										<header class="section-head">
@@ -169,11 +209,9 @@ function ResultsPage({ params }: { params: SearchParams }) {
 										<ImageGrid items={images} compact limit={6} />
 									</section>
 								)}
-								{laterRows.map((item) => (
-									<ResultRow key={item.id} item={item} />
-								))}
+								{laterRows.map(row)}
 							</div>
-							{videos.length > 0 && (
+							{showVideos && (
 								<section class="result-section" aria-label={t("section.videos")}>
 									<header class="section-head">
 										<h2 class="section-title">{t("section.videos")}</h2>
@@ -264,7 +302,8 @@ function ResultsPage({ params }: { params: SearchParams }) {
 						</nav>
 					)}
 				</main>
-				{knowledge && <KnowledgePanel box={knowledge} />}
+				{wide && knowledge && <KnowledgePanel box={knowledge} brief={!entity} />}
+				{side && <RailModules params={params} images={side.images} videos={side.videos} />}
 			</div>
 			<Footer />
 		</div>

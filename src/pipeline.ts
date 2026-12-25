@@ -19,6 +19,7 @@ import { laneCache, once, type LaneCache } from "./search/cache.ts";
 import { searchDirect } from "./search/direct.ts";
 import { hasOperators, resultFilter, searchConstraints, type DateRange } from "./search/constraints.ts";
 import { freshnessScore, isStale, publication } from "./search/freshness.ts";
+import { enrichKnowledge } from "./search/knowledge.ts";
 import { mergeItems } from "./search/merge.ts";
 import type { RankedItem } from "./search/rank.ts";
 import { searchSearxng, type Infobox, type SearxngConfig, type SearxngResponse } from "./search/searxng.ts";
@@ -302,6 +303,8 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 
 	const found: FoundEvent[] = [];
 	let more = false;
+	// The Wikipedia card being filled in, once the article is in.
+	let knowledge: Promise<Infobox> | undefined;
 	let wake: (() => void) | null = null;
 	const announce = (event: FoundEvent) => {
 		found.push(event);
@@ -426,6 +429,11 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 			...output.meta,
 			infobox: output.meta.infobox.filter((box) => events.some((event) => event.items.some((item) => item.url === box.url))),
 		};
+		// The Wikipedia card is filled in from the article and Wikidata while
+		// the judge scores; rows never wait for it.
+		if (meta.infobox[0] && lane.direct === "wikipedia") {
+			knowledge ??= enrichKnowledge(meta.infobox[0], language, { cache: deps.cache, ...(signal ? { signal } : {}) });
+		}
 		return { key: lane.id, events, meta };
 	};
 
@@ -463,6 +471,11 @@ export async function* askStream(deps: PipelineDeps, input: SearchInput, signal?
 		}
 	}
 
+	// The card arrives with the other page-wide notes, which already wait for every source.
+	if (knowledge) {
+		const card = await knowledge.catch(() => null);
+		if (card) meta.infobox = [card];
+	}
 	if (meta.corrections.length + meta.suggestions.length + meta.infobox.length + meta.failed.length + meta.unavailable.length > 0) {
 		yield { ...meta, corrections: [...new Set(meta.corrections)].slice(0, 3), suggestions: [...new Set(meta.suggestions)].slice(0, 8), infobox: meta.infobox.slice(0, 1) };
 	}

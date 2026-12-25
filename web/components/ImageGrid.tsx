@@ -9,11 +9,13 @@ interface Props {
 	items: RankedItem[];
 	/** A single row that scrolls sideways, as the "all" tab shows a few pictures. */
 	compact?: boolean;
+	/** Square tiles in a fixed grid, for the narrow rail beside the results. */
+	pack?: boolean;
 	limit?: number;
 }
 
 /** Keep the preview on the same result as more images stream into the grid. */
-export function ImageGrid({ items, compact = false, limit = Number.POSITIVE_INFINITY }: Props) {
+export function ImageGrid({ items, compact = false, pack = false, limit = Number.POSITIVE_INFINITY }: Props) {
 	const t = useT();
 	const [broken, setBroken] = useState<ReadonlySet<string>>(new Set());
 	const [selected, setSelected] = useState<string>();
@@ -25,7 +27,7 @@ export function ImageGrid({ items, compact = false, limit = Number.POSITIVE_INFI
 
 	return (
 		<>
-			<ul class={compact ? "image-strip" : "image-grid"}>
+			<ul class={pack ? "image-pack" : compact ? "image-strip" : "image-grid"}>
 				{visible.map((item) => (
 					<li class="image-tile" key={item.id}>
 						<a
@@ -74,13 +76,23 @@ export function ImageGrid({ items, compact = false, limit = Number.POSITIVE_INFI
 	);
 }
 
+/** What the picture viewer needs: the page it belongs to, and the picture itself. */
+export interface PreviewItem {
+	url: string;
+	title: string;
+	thumbnail?: string | null;
+	/** The full-size file when there is one; the viewer falls back to the thumbnail. */
+	media?: string | null;
+}
+
 interface PreviewProps {
-	item: RankedItem;
+	item: PreviewItem;
 	onClose: () => void;
 	onStep?: (step: number) => void;
 }
 
-function ImagePreview({ item, onClose, onStep }: PreviewProps) {
+/** A picture on its own, over everything else, with the way back to its page. */
+export function ImagePreview({ item, onClose, onStep }: PreviewProps) {
 	const dialog = useRef<HTMLDialogElement>(null);
 	const t = useT();
 	useLayoutEffect(() => {
@@ -118,9 +130,9 @@ function ImagePreview({ item, onClose, onStep }: PreviewProps) {
 						<Icon name="close" />
 					</button>
 				</header>
-				<img
-					key={item.id}
-					src={imageUrl(item.media || item.thumbnail!)}
+					<img
+						key={item.media || item.thumbnail || item.url}
+						src={imageUrl(item.media || item.thumbnail!)}
 					alt={item.title}
 					referrerpolicy="no-referrer"
 					onError={(event) => {

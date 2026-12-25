@@ -14,8 +14,10 @@
 - **热土账号登录**：右上角是 Google 风格的「登录」按钮 / 头像菜单，`/login` 是居中的 Google 风格登录卡片；点击后跳转热土统一身份，登录成功回到原页面，退出在头像菜单里。详见「热土账号登录」一节。
 - **Material Design 3**：整套颜色令牌由 `scripts/tokens.mjs` 从一个种子色（`#5b5ce2`）生成（TONAL_SPOT 方案，浅色与深色两套）；形状、层级、字体比例、状态层与动效都是 MD3 的写法。图标来自 Material Symbols，打包成内联路径，没有图标字体。
 - **中英双语**：默认跟随浏览器语言（中文→简体中文，其余→English），设置里可随时切换；深色 / 浅色 / 跟随系统同样在设置里切换，只保存在本机。
-- **为中国大陆访问而做的取舍**：没有任何外部字体或 CDN；搜索结果里的 Wikipedia、YouTube 图片由 Worker 代理（`/api/image`）；站点图标由 `/api/favicon` 代理，取不到时显示首字母头像。
+- **为中国大陆访问而做的取舍**：没有任何外部字体或 CDN；搜索结果与知识卡里的 Wikipedia、YouTube 图片由 Worker 代理（`/api/image`）；站点图标由 `/api/favicon` 代理，取不到时显示首字母头像。
 - **流式结果**：每个来源一条独立通道，结果边到边显示；已经出现的行不会跳动（稳定排序），同一网址被多个引擎找到时合并为一条并标注。
+- **丰富的结果版面**：搜到一个明确的对象（人物、机构、地方……）时，结果上方出现实体页头——名称、一句话身份、图片拼贴和「出生 / 总部 / 创立」等信息卡；宽屏右侧是「简介」栏：文章开头（可展开）、事实表和「用户还搜索了」。同一站点有多条结果时，它的首页下面挂出站内链接；最新报道是可横滑的卡片；百科条目带缩略图；没有实体时右栏改放图片和视频。窄屏上页头在最上面，详情点「了解更多」展开。
+  - 资料来自 Wikipedia 与 Wikidata 的公开接口（免密钥，`src/search/knowledge.ts`），全部由 Worker 取回：文字随搜索流下发，图片经 `/api/image` 代理，所以读者不必能打开维基百科。中文搜索按简体取值（`variant=zh-cn`），日期与数量按中文习惯书写。取数与判官重排并行，不拖慢结果；整张卡按「语言 + 标题」缓存 7 天，任何一步失败或超时（5 秒）只是少显示一部分。
 
 ## 结果从哪里来
 
@@ -51,13 +53,13 @@ src/                     Worker 后端（TypeScript，由 cf build 打包）
   api/                   search（POST，NDJSON）、auth（热土登录回调与 /api/me）、suggest、favicon、image、config、校验与同源头校验
   ai/                    AI 答案格式、系统提示词、语言模型客户端、跨用户复用缓存
   judge/                 判官接口；启发式判官（内置，永远可用）；System One 决策模型客户端（Clef、Jev 等）
-  search/                来源表、SearXNG 适配器、Yahoo! JAPAN 解析、Brave 链接还原、直连引擎、排序/合并/稳定序/新鲜度/缓存
+  search/                来源表、SearXNG 适配器、Yahoo! JAPAN 解析、Brave 链接还原、直连引擎、知识卡（knowledge.ts）、排序/合并/稳定序/新鲜度/缓存
 web/                     前端（Preact + Vite，无路由库）
   app.tsx, router.ts     地址栏即状态：/search?q=…&v=…&w=…&s=…&p=…&o=newest
   store.ts, prefs.ts     极小的外部 store、主题与语言偏好
   i18n.ts                中英文案表
-  search/                流式读取、搜索会话状态（复用后端的合并与排序规则）
-  components/            首页、结果页、筛选条、结果行、图片网格、视频卡片、知识面板、关于页…
+  search/                流式读取、搜索会话状态（复用后端的合并与排序规则）、站内链接分组、宽窄屏判断
+  components/            首页、结果页、筛选条、结果行、图片网格、视频卡片、资讯卡片、实体页头、知识面板、关于页…
   icons.ts               Material Symbols 内联路径（由 scripts/icons.mjs 生成）
   styles/                tokens.css（生成）、base.css、app.css
 deploy/vps/              部署到 VPS 的文件：gateway.mjs、settings.yml、systemd 用户服务、env 示例
@@ -250,8 +252,8 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 - **字体**：只有系统字体栈（Windows 的 Segoe UI / Microsoft YaHei UI，macOS 的 PingFang，Android 的默认中文），不请求任何外部字体。
 - **图标**：`scripts/icons.mjs` 从 `@material-symbols/svg-400` 抽出 44 个圆角图标的路径写进 `web/icons.ts`，`<Icon>` 以内联 SVG 渲染。
 - **标志**：V 取自提供的图形，裁去留白后存为 `public/v-mark.png`（透明 PNG），直接嵌在字标里当作 “vAI” 的 v，不再有单独的图标；`public/favicon.png`、`apple-touch-icon.png`、`icon-192.png`、`icon-512.png` 都由同一张图生成。
-- **首页** 居中的字标下是 64px 高的搜索框，窄屏下为 56px。默认每次进入首页随机展示一张内置 WebP 静态壁纸（自然风景与抽象艺术各 6 张），进入后稳定显示。整屏为新默认，也可保留底部景观布局。草原循环视频仅在设置中手动选择时播放，省流、弱网或 5 秒内未开始播放时使用静态草原图。
-- **背景设置**（设置面板）：随机壁纸、自然风景、抽象艺术、草原视频（手动）、本机图片。上传图片 ≤20 MB，浏览器解码单帧并缩放后存入本机 IndexedDB。背景偏好与布局暂存 localStorage，未来账号同步的接手说明见 [docs/home-backgrounds.md](docs/home-backgrounds.md)。
+- **首页** 居中的字标下是 64px 高的搜索框，窄屏下为 56px。页底（或整屏）背景随主题与设置切换：原始插画浅色 `public/sunrise.webp`、深色 `public/moonrise.webp`；桌面端「自动」模式会在每次打开时随机在循环视频 `public/bg-meadow.mp4`（7.4 秒无缝循环，约 0.7 MB，720p24，静音）与原插画之间选一个，手机默认不播放视频、只显示原插画，但设置里可手动选视频；弱网、省流模式或视频 5 秒内未就绪时自动回落到原插画。
+- **背景设置**（设置面板）：背景可选「自动（每次随机）／草原小路／原静态背景／本机自定义」，背景范围可选「底部景观／整屏」。本机自定义支持图片或视频（图片 ≤20 MB、视频 ≤60 MB），只存当前浏览器的 IndexedDB、不会上传；背景始终静音。
 - **响应头**：`scripts/headers.mjs` 生成 `public/_headers`，其中 Content-Security-Policy 只放行一段内联脚本——`index.html` 里首帧前应用已保存主题的那一行——用它的 SHA-256 哈希放行，哈希由脚本从 `index.html` 现算，两者不会漂移。Worker 为所有动态响应再加 `nosniff`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy`、`COOP`。
 - **无障碍**：语义化地标与标签、搜索框 combobox + listbox 键盘导航（↑/↓/Enter/Esc）、`/` 聚焦搜索框、可见焦点环、`prefers-reduced-motion` 下关闭动画。
 
@@ -261,7 +263,7 @@ loginctl enable-linger "$USER"    # 退出登录后也保持运行
 pnpm test
 ```
 
-单元测试（`node --test` 直接跑 TypeScript），全部模拟 `fetch`：文本与时间解析、Yahoo! JAPAN 页面解析、Brave 链接还原（302 与“即将跳转”页两种形态）、SearXNG 结果映射（含 Bing、Stack Overflow、crates.io 等各站字段）、排序/聚类/合并/稳定序、启发式判官与回退、请求校验与筛选约束、判官配置与模型选择、缓存去重、AI 历史/追问、Turnstile 突发验证与一次性凭证兑换、静态壁纸分类/弱网视频回落/本地图片校验，以及用假后端跑完整流式管线的顺序与缓存测试。
+102 个单元测试（`node --test` 直接跑 TypeScript），全部模拟 `fetch`：文本与时间解析、Yahoo! JAPAN 页面解析、Brave 链接还原（302 与“即将跳转”页两种形态）、SearXNG 结果映射（含 Bing、Stack Overflow、crates.io 等各站字段）、排序/聚类/合并/稳定序、启发式判官与回退、请求校验与筛选约束、判官配置与模型选择、缓存去重、AI 历史/追问、Turnstile 突发验证与一次性凭证兑换、背景选择/弱网回落/本地文件校验，以及用假后端跑完整流式管线的顺序与缓存测试。
 
 ## 隐私
 
