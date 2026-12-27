@@ -10,6 +10,7 @@ import { FilterBar } from "./FilterBar.tsx";
 import { Footer } from "./Footer.tsx";
 import { ImageGrid } from "./ImageGrid.tsx";
 import { KnowledgePanel } from "./KnowledgePanel.tsx";
+import { CARDED } from "./KnowledgeParts.tsx";
 import { NewsCards } from "./NewsCards.tsx";
 import { RailModules } from "./RailModules.tsx";
 import { ResultRow } from "./ResultRow.tsx";
@@ -302,7 +303,7 @@ function ResultsPage({ params }: { params: SearchParams }) {
 						</nav>
 					)}
 				</main>
-				{wide && knowledge && <KnowledgePanel box={knowledge} brief={!entity} />}
+				{wide && knowledge && <KnowledgePanel box={knowledge} brief={!entity} shown={entity ? CARDED : 0} />}
 				{side && <RailModules params={params} images={side.images} videos={side.videos} />}
 			</div>
 			<Footer />

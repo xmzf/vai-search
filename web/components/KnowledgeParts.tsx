@@ -7,6 +7,9 @@ import { follow, searchHref } from "../router.ts";
 import { hostOf, truncate } from "../../src/search/text.ts";
 import type { Infobox, InfoboxRelated } from "../../src/search/searxng.ts";
 
+/** The facts shown as cards beside the pictures; the tables further down list the rest. */
+export const CARDED = 4;
+
 /** Who wrote the card, as a reader would name the site. */
 function sourceName(url: string, name: (key: "knowledge.wikipedia") => string): string {
 	return /wikipedia\.org$/i.test(hostOf(url)) ? name("knowledge.wikipedia") : hostOf(url) || url;

@@ -50,18 +50,41 @@ function claim(value: unknown, rank: "preferred" | "normal" | "deprecated" = "no
 
 const TIME = (time: string, precision: number) => ({ time, precision });
 const item = (id: string, extra: Record<string, unknown> = {}) => ({ id, ...extra });
+/** What says when a statement started, and when it stopped being true. */
+const from = (time: string, precision = 11) => ({ P580: [{ datavalue: { value: TIME(time, precision) } }] });
+const until = (time: string, precision = 11) => ({ P582: [{ datavalue: { value: TIME(time, precision) } }] });
 
 const PHYSICIST = {
 	claims: {
+		P31: [claim(item("Q5"))],
 		P569: [claim(TIME("+1879-03-14T00:00:00Z", 11))],
 		P19: [claim(item("Q3012"))],
 		P570: [claim(TIME("+1955-04-18T00:00:00Z", 11))],
 		P20: [claim(item("Q48818"))],
-		P27: [claim(item("Q39")), claim(item("Q40")), claim(item("Q15920945"), "deprecated")],
-		P106: [claim(item("Q169470")), claim(item("Q16222742")), claim(item("Q121594")), claim(item("Q4610556"))],
+		// Einstein's citizenships as Wikidata records them, in the order they were entered: stateless, Swiss for good,
+		// Cisleithanian for a year, Weimar German, American for good, Württembergian until he gave it up.
+		P27: [
+			claim(item("Q15920945"), "normal", { ...from("+1896-01-28T00:00:00Z"), ...until("+1901-02-21T00:00:00Z") }),
+			claim(item("Q39"), "normal", from("+1901-02-21T00:00:00Z")),
+			claim(item("Q533534"), "normal", { ...from("+1911-04-01T00:00:00Z"), ...until("+1912-09-30T00:00:00Z") }),
+			claim(item("Q41304"), "normal", { ...from("+1918-00-00T00:00:00Z", 9), ...until("+1933-00-00T00:00:00Z", 9) }),
+			claim(item("Q30"), "normal", from("+1940-10-01T00:00:00Z")),
+			claim(item("Q159631"), "normal", until("+1896-01-28T00:00:00Z")),
+		],
+		// Fourteen occupations, more than a list of offices would have: a patent examiner for five years, a university teacher
+		// for good, and the rest undated.
+		P106: [
+			claim(item("Q2896489"), "normal", { ...from("+1901-00-00T00:00:00Z", 9), ...until("+1906-00-00T00:00:00Z", 9) }),
+			claim(item("Q1622272"), "normal", from("+1909-00-00T00:00:00Z", 9)),
+			claim(item("Q19350898")),
+			claim(item("Q169470")),
+			claim(item("Q121594")),
+			...Array.from({ length: 9 }, (_, index) => claim(item(`Q${9000 + index}`))),
+		],
+		// A professorship is an occupation here, not an office.
+		P39: [claim(item("Q121594"), "normal", from("+1911-00-00T00:00:00Z", 9))],
+		P18: [claim("Einstein 1921 by F Schmutzer - restoration.jpg"), claim("Einstein 1947.jpg", "preferred")],
 		P26: [claim(item("Q62408")), claim(item("Q1192955"), "preferred")],
-		// Every office someone ever held is a list, not a fact.
-		P39: Array.from({ length: 13 }, (_, index) => claim(item(`Q${9000 + index}`))),
 		P856: [claim("https://www.einstein.info/"), claim("not a link")],
 		P1128: [claim({ amount: "+1500", unit: "1" }, "normal", { P585: [{ datavalue: { value: TIME("+2023-00-00T00:00:00Z", 9) } }] })],
 		P22: [claim(item("Q104889"))],
@@ -76,13 +99,17 @@ const PHYSICIST = {
 const NAMES: Record<string, { labels: Record<string, { value: string }>; sitelinks?: Record<string, { title: string }> }> = {
 	Q3012: { labels: { en: { value: "Ulm" } } },
 	Q48818: { labels: { en: { value: "Princeton" } } },
-	Q39: { labels: { en: { value: "Switzerland" } } },
-	Q40: { labels: { en: { value: "Austria" } } },
 	Q15920945: { labels: { en: { value: "statelessness" } } },
+	Q39: { labels: { en: { value: "Switzerland" } } },
+	Q533534: { labels: { en: { value: "Cisleithania" } } },
+	Q41304: { labels: { en: { value: "Weimar Republic" } } },
+	Q30: { labels: { en: { value: "United States" } } },
+	Q159631: { labels: { en: { value: "Kingdom of Württemberg" } } },
+	Q2896489: { labels: { en: { value: "patent examiner" } } },
+	Q1622272: { labels: { en: { value: "university teacher" } } },
+	Q19350898: { labels: { en: { value: "theoretical physicist" } } },
 	Q169470: { labels: { en: { value: "physicist" } } },
-	Q16222742: { labels: { en: { value: "university teacher" } } },
-	Q121594: { labels: { en: { value: "philosopher of science" } } },
-	Q4610556: { labels: { en: { value: "non-fiction writer" } } },
+	Q121594: { labels: { en: { value: "professor" } } },
 	Q62408: { labels: { en: { value: "Mileva Marić" }, de: { value: "Mileva Marić" } }, sitelinks: { enwiki: { title: "Mileva Marić" } } },
 	Q1192955: { labels: { en: { value: "Elsa Einstein" } }, sitelinks: { enwiki: { title: "Elsa Einstein" } } },
 	Q104889: { labels: { en: { value: "Hermann Einstein" } }, sitelinks: { enwiki: { title: "Hermann Einstein" } } },
@@ -96,23 +123,101 @@ const names = new Map(Object.entries(NAMES));
 const ENGLISH = knowledgeLocale("en");
 const CHINESE = knowledgeLocale("zh-CN");
 
-test("the fact table keeps to what counts: preferred statements, short lists, no offices or unknown labels", () => {
+test("the fact table keeps to what counts: what is still held, the occupation the description names, no unknown labels", () => {
 	const facts = knowledgeFacts(PHYSICIST, names, ENGLISH);
 	assert.deepEqual(facts, [
 		{ label: "Born", value: "Mar 14, 1879, Ulm" },
 		{ label: "Died", value: "Apr 18, 1955, Princeton" },
-		{ label: "Nationality", value: "Switzerland, Austria" },
-		{ label: "Occupation", value: "physicist, university teacher, philosopher of science" },
-		{ label: "Spouse", value: "Elsa Einstein" },
+		// Not the first three as entered: stateless, Swiss and Cisleithanian for a year.
+		{ label: "Nationality", value: "Switzerland, United States" },
+		// The description says "theoretical physicist", so that leads; "physicist" would say it twice.
+		{ label: "Occupation", value: "theoretical physicist, university teacher, professor" },
 		{ label: "Notable work", value: "theory of relativity" },
+		{ label: "Spouse", value: "Elsa Einstein" },
 		{ label: "Employees", value: "1,500 (2023)" },
+		// A link comes after everything else the card knows.
 		{ label: "Official website", value: "einstein.info", url: "https://www.einstein.info/" },
 	]);
+	// Professor is an occupation, not a second line saying it again.
+	assert.ok(!facts.some((fact) => fact.label === "Position"));
 	// The same statements in Chinese, for a search made in Chinese.
 	assert.deepEqual(
 		knowledgeFacts(PHYSICIST, new Map([["Q3012", { labels: { "zh-cn": { value: "乌尔姆" } } }]]), CHINESE).slice(0, 1),
 		[{ label: "出生", value: "1879年3月14日，乌尔姆" }],
 	);
+});
+
+test("occupations are listed as a reader would name them, however many Wikidata records", () => {
+	const chinese = {
+		claims: { P106: PHYSICIST.claims.P106 },
+		labels: { "zh-cn": { value: "阿尔伯特·爱因斯坦" } },
+		descriptions: { "zh-cn": { value: "德裔美国物理学家，相对论创立者" } },
+	};
+	const labels: Record<string, string> = { Q2896489: "专利审查员", Q1622272: "大学教师", Q19350898: "理论物理学家", Q169470: "物理学家", Q121594: "教授" };
+	const named = new Map(Object.entries(labels).map(([id, value]) => [id, { labels: { "zh-cn": { value } } }]));
+	// "物理学家" is the described name, so it leads and "理论物理学家" would say it twice; the patent office comes last.
+	assert.deepEqual(knowledgeFacts(chinese, named, CHINESE), [{ label: "职业", value: "物理学家、大学教师、教授" }]);
+	// What the description names first comes first, wherever Wikidata lists it.
+	const singer = {
+		claims: { P106: [claim(item("Q33999")), claim(item("Q7366")), claim(item("Q36844")), claim(item("Q2526255"))] },
+		descriptions: { "zh-cn": { value: "华语流行乐男歌手、音乐人、演员、导演、编剧" } },
+	};
+	const stage = new Map(
+		Object.entries({ Q33999: "演员", Q7366: "歌手", Q36844: "导演", Q2526255: "作曲家" }).map(([id, value]) => [id, { labels: { "zh-cn": { value } } }]),
+	);
+	assert.deepEqual(knowledgeFacts(singer, stage, CHINESE), [{ label: "职业", value: "歌手、演员、导演" }]);
+});
+
+test("a nationality kept for life is named before those given up, and an office held longest before the rest", () => {
+	const labels = (values: Record<string, string>) => new Map(Object.entries(values).map(([id, value]) => [id, { labels: { en: { value } } }]));
+	const immigrant = { claims: { P27: [claim(item("Q148"), "normal", until("+2000-01-01T00:00:00Z")), claim(item("Q30"), "normal", from("+2000-01-01T00:00:00Z"))] } };
+	// One citizenship now: the one before it is worth naming with it.
+	assert.deepEqual(knowledgeFacts(immigrant, labels({ Q148: "China", Q30: "United States" }), ENGLISH), [{ label: "Nationality", value: "United States, China" }]);
+	// Barack Obama's offices: President for eight years, Illinois senator for eight, United States senator twice, president-elect for ten weeks.
+	const senator = {
+		claims: {
+			P39: [
+				claim(item("Q11696"), "normal", { ...from("+2009-01-20T00:00:00Z"), ...until("+2017-01-20T00:00:00Z") }),
+				claim(item("Q20058778"), "normal", { ...from("+1997-01-08T00:00:00Z"), ...until("+2004-11-04T00:00:00Z") }),
+				claim(item("Q4416090"), "normal", { ...from("+2005-01-03T00:00:00Z"), ...until("+2007-01-03T00:00:00Z") }),
+				claim(item("Q4416090"), "normal", { ...from("+2007-01-03T00:00:00Z"), ...until("+2008-11-16T00:00:00Z") }),
+				claim(item("Q1467287"), "normal", { ...from("+2008-11-04T00:00:00Z"), ...until("+2009-01-20T00:00:00Z") }),
+			],
+		},
+	};
+	assert.deepEqual(knowledgeFacts(senator, labels({ Q11696: "President of the United States", Q20058778: "Illinois senator", Q4416090: "United States senator", Q1467287: "President-elect" }), ENGLISH), [
+		{ label: "Position", value: "President of the United States, Illinois senator" },
+	]);
+});
+
+test("a country has a capital, a province a seat of government, and a city an administrative centre", () => {
+	const places = new Map(
+		Object.entries({
+			Q60: ["华盛顿哥伦比亚特区", "Washington, D.C."],
+			Q4970: ["杭州市", "Hangzhou"],
+			Q5876: ["上城区", "Shangcheng District"],
+			Q30: ["美国", "United States"],
+		}).map(([id, [zh, en]]) => [id, { labels: { "zh-cn": { value: zh }, en: { value: en } } }]),
+	);
+	const seats = (claims: Record<string, ReturnType<typeof claim>[]>, locale = CHINESE) => knowledgeFacts({ claims }, places, locale);
+	assert.deepEqual(seats({ P36: [claim(item("Q60"))] }), [{ label: "首都", value: "华盛顿哥伦比亚特区" }]);
+	assert.deepEqual(seats({ P36: [claim(item("Q4970"))], P17: [claim(item("Q30"))] }), [
+		{ label: "国家", value: "美国" },
+		{ label: "首府", value: "杭州市" },
+	]);
+	assert.deepEqual(seats({ P36: [claim(item("Q5876"))], P131: [claim(item("Q30"))] }), [
+		{ label: "所在地", value: "美国" },
+		{ label: "行政中心", value: "上城区" },
+	]);
+	assert.deepEqual(seats({ P36: [claim(item("Q5876"))], P131: [claim(item("Q30"))] }, ENGLISH), [
+		{ label: "Location", value: "United States" },
+		{ label: "Administrative seat", value: "Shangcheng District" },
+	]);
+	// A line that would say what a line already said is left out.
+	assert.deepEqual(seats({ P131: [claim(item("Q30"))], P17: [claim(item("Q30"))], P36: [claim(item("Q4970"))] }, ENGLISH), [
+		{ label: "Location", value: "United States" },
+		{ label: "Capital", value: "Hangzhou" },
+	]);
 });
 
 test("a card with too many facts shows the first eight, and one with none shows none", () => {
@@ -138,6 +243,7 @@ test("related cards start with the people around a subject, never the subject's 
 const PAGE = "Albert Einstein";
 const LEAD_PICTURE = "https://upload.wikimedia.org/wikipedia/commons/d/d3/Albert_Einstein_Head_cleaned.jpg?utm_source=en.wikipedia.org";
 const OTHER_PICTURE = "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/Einstein_1921.jpg/480px-Einstein_1921.jpg";
+const PORTRAIT = "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5b/Einstein_1947.jpg/480px-Einstein_1947.jpg";
 
 /** What Wikipedia and Wikidata answer for the physicist, on whichever Wikipedia is asked. */
 function wikimedia(url: URL): Response | undefined {
@@ -167,13 +273,17 @@ function wikimedia(url: URL): Response | undefined {
 	}
 	// A parsed page names its pictures without the namespace.
 	if (url.hostname.endsWith(".wikipedia.org") && action === "parse") {
-		return Response.json({ parse: { title: PAGE, images: ["Albert_Einstein_Head_cleaned.jpg", "Commons-logo.svg", "Tiny.png", "Einstein_1921.jpg"] } });
+		return Response.json({ parse: { title: PAGE, images: ["Albert_Einstein_Head_cleaned.jpg", "Commons-logo.svg", "Tiny.png", "Einstein_1921.jpg", "Chart.png"] } });
 	}
 	if (url.hostname.endsWith(".wikipedia.org") && prop === "imageinfo") {
 		const info: Record<string, Record<string, unknown>> = {
 			"File:Albert_Einstein_Head_cleaned.jpg": { thumburl: OTHER_PICTURE.replace("Einstein_1921", "Albert_Einstein_Head_cleaned"), thumbwidth: 480, thumbheight: 594, width: 4000, height: 4940, mime: "image/jpeg" },
 			"File:Tiny.png": { thumburl: "https://upload.wikimedia.org/wikipedia/commons/1/1a/Tiny.png", thumbwidth: 100, thumbheight: 100, width: 100, height: 100, mime: "image/png" },
 			"File:Einstein_1921.jpg": { thumburl: OTHER_PICTURE, thumbwidth: 480, thumbheight: 320, width: 3000, height: 2000, mime: "image/jpeg" },
+			"File:Chart.png": { thumburl: "https://upload.wikimedia.org/wikipedia/commons/2/2b/Chart.png", thumbwidth: 800, thumbheight: 600, width: 1600, height: 1200, mime: "image/png" },
+			// The first picture Wikidata keeps is the article's own lead picture, at another size.
+			"File:Einstein 1921 by F Schmutzer - restoration.jpg": { thumburl: "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d3/Albert_Einstein_Head_cleaned.jpg/480px-Albert_Einstein_Head_cleaned.jpg", thumbwidth: 480, thumbheight: 594, width: 4000, height: 4940, mime: "image/jpeg" },
+			"File:Einstein 1947.jpg": { thumburl: PORTRAIT, thumbwidth: 480, thumbheight: 600, width: 2000, height: 2500, mime: "image/jpeg" },
 		};
 		return Response.json({ query: { pages: url.searchParams.get("titles")!.split("|").map((title) => ({ title, imageinfo: [info[title]] })) } });
 	}
@@ -218,10 +328,12 @@ test("the card picks up its description, pictures, facts and related cards, and 
 	const card = await enrichKnowledge(CARD, "en", { cache });
 	const asked = calls.length;
 	assert.deepEqual(card.subtitle, "German-born theoretical physicist (1879–1955)");
-	// The lead picture once, then the article's next picture; icons and tiny files are left out.
-	assert.deepEqual(card.images?.map((image) => image.src), [LEAD_PICTURE.split("?")[0], OTHER_PICTURE]);
-	assert.deepEqual(card.images?.[1], { src: OTHER_PICTURE, width: 480, height: 320 });
+	// The lead picture once, then the pictures Wikidata keeps of the person, then the article's photographs;
+	// icons, tiny files and a chart are left out.
+	assert.deepEqual(card.images?.map((image) => image.src), [LEAD_PICTURE.split("?")[0], PORTRAIT, OTHER_PICTURE]);
+	assert.deepEqual(card.images?.[2], { src: OTHER_PICTURE, width: 480, height: 320 });
 	assert.equal(card.attributes?.[0]?.label, "Born");
+	assert.deepEqual(card.attributes?.[2], { label: "Nationality", value: "Switzerland, United States" });
 	assert.equal(card.attributes?.find((fact) => fact.label === "Official website")?.url, "https://www.einstein.info/");
 	// Father, mother and sister: the spouse and the notable work are already in the fact table.
 	assert.deepEqual(card.related?.map((entry) => entry.title), ["Hermann Einstein", "Pauline Koch", "Maja Einstein"]);
@@ -230,7 +342,7 @@ test("the card picks up its description, pictures, facts and related cards, and 
 	assert.match(card.related?.[0]?.url ?? "", /^https:\/\/en\.wikipedia\.org\/wiki\/Hermann_Einstein$/);
 	assert.equal(card.id, CARD.id);
 	assert.equal(puts.length, 1, "a card that learned something is kept");
-	assert.match(puts[0]!, /^knowledge\|v2\|en\|\|Albert Einstein\|604800$/);
+	assert.match(puts[0]!, /^knowledge\|v3\|en\|\|Albert Einstein\|604800$/);
 
 	// The same subject again is answered from the cache, without asking anyone.
 	await enrichKnowledge(CARD, "en", { cache });

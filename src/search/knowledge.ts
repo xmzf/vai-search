@@ -15,7 +15,7 @@ import { hostOf, normalizeWhitespace } from "./text.ts";
 const MAX_IMAGES = 6;
 const MAX_FACTS = 8;
 const MAX_RELATED = 6;
-/** A property with more statements than this lists things (every member of a body); it is not a fact. */
+/** A property with more statements than this lists things (every member of a body): it makes no "people also search for" cards. */
 const LIST_LIKE = 12;
 /** The whole lookup shares one deadline, so a slow answer delays nothing else. */
 const BUDGET_MS = 5_000;
@@ -27,6 +27,7 @@ const SKIPPED_ITEMS = new Set(["Q5", "Q4167410"]);
 const PICTURE_FILE = /\.(jpe?g|png|webp)$/i;
 const PICTURE_MIME = /^image\/(jpeg|png|webp)$/;
 const ITEM_ID = /(Q\d+)$/;
+const CJK = /[\u3400-\u9fff]/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** Units worth a suffix, as Wikidata names them. */
 const UNITS: Record<string, [string, string]> = {
@@ -121,41 +122,66 @@ interface WbEntities {
 // Facts
 // ---------------------------------------------------------------------------
 
+/** One thing a fact names, and where it leads. */
+interface FactLine {
+	id?: string;
+	text: string;
+	url?: string;
+}
+
 interface FactPart {
 	property: string;
 	kind: "time" | "item" | "quantity" | "url";
 	limit?: number;
+	/**
+	 * How several statements are ordered. `held`: what is still held first, then
+	 * what lasted longest. `current`: only that, and what came before only when
+	 * that was one thing. `described`: what the subject's description calls it
+	 * first. Without an order they come as recorded.
+	 */
+	order?: "held" | "current" | "described";
+	/** Statements naming what this other property names too are left out: a position that is also an occupation is the occupation. */
+	except?: string;
 }
 
 interface FactSpec {
-	/** Chinese and English names, in that order. */
-	label: [string, string];
+	/** Chinese and English names, in that order; or the names once the subject and its things are known. */
+	label: [string, string] | ((entity: WbEntity, names: Map<string, WbEntity>, locale: KnowledgeLocale) => [string, string]);
 	/** What fills the line, in order: a date, then the place it happened. */
 	parts: FactPart[];
 }
+
+const hasAny = (entity: WbEntity, ...properties: string[]) => properties.some((property) => (entity.claims?.[property]?.length ?? 0) > 0);
 
 /** In the order a card shows them: who someone is before what they wrote. */
 const FACTS: FactSpec[] = [
 	{ label: ["出生", "Born"], parts: [{ property: "P569", kind: "time" }, { property: "P19", kind: "item" }] },
 	{ label: ["逝世", "Died"], parts: [{ property: "P570", kind: "time" }, { property: "P20", kind: "item" }] },
-	{ label: ["国籍", "Nationality"], parts: [{ property: "P27", kind: "item", limit: 3 }] },
-	{ label: ["职业", "Occupation"], parts: [{ property: "P106", kind: "item", limit: 3 }] },
-	{ label: ["职位", "Position"], parts: [{ property: "P39", kind: "item", limit: 2 }] },
+	{ label: ["国籍", "Nationality"], parts: [{ property: "P27", kind: "item", limit: 3, order: "current" }] },
+	{ label: ["职业", "Occupation"], parts: [{ property: "P106", kind: "item", limit: 3, order: "described" }] },
+	{ label: ["职位", "Position"], parts: [{ property: "P39", kind: "item", limit: 2, order: "held", except: "P106" }] },
 	{ label: ["政党", "Political party"], parts: [{ property: "P102", kind: "item", limit: 2 }] },
+	{ label: ["代表作", "Notable work"], parts: [{ property: "P800", kind: "item", limit: 3 }] },
 	{ label: ["配偶", "Spouse"], parts: [{ property: "P26", kind: "item", limit: 4 }] },
 	{ label: ["子女", "Children"], parts: [{ property: "P40", kind: "item", limit: 6 }] },
 	{ label: ["毕业院校", "Education"], parts: [{ property: "P69", kind: "item", limit: 2 }] },
-	{ label: ["代表作", "Notable work"], parts: [{ property: "P800", kind: "item", limit: 3 }] },
 	{ label: ["创立", "Founded"], parts: [{ property: "P571", kind: "time" }] },
 	{ label: ["创始人", "Founder"], parts: [{ property: "P112", kind: "item", limit: 4 }] },
 	{ label: ["总部", "Headquarters"], parts: [{ property: "P159", kind: "item", limit: 2 }] },
 	{ label: ["员工数", "Employees"], parts: [{ property: "P1128", kind: "quantity" }] },
-	{ label: ["官方网站", "Official website"], parts: [{ property: "P856", kind: "url" }] },
 	{ label: ["所在地", "Location"], parts: [{ property: "P276", kind: "item", limit: 2 }, { property: "P131", kind: "item", limit: 2 }] },
 	{ label: ["国家", "Country"], parts: [{ property: "P17", kind: "item", limit: 2 }] },
 	{ label: ["人口", "Population"], parts: [{ property: "P1082", kind: "quantity" }] },
 	{ label: ["面积", "Area"], parts: [{ property: "P2046", kind: "quantity" }] },
-	{ label: ["首都", "Capital"], parts: [{ property: "P36", kind: "item", limit: 2 }] },
+	// A country has a capital; a province or a city has a seat of government, and a city's is a district of its own.
+	{
+		label: (entity, names, locale) => {
+			if (!hasAny(entity, "P17", "P131")) return ["首都", "Capital"];
+			const seat = firstName(names.get(valueOf(current(entity.claims?.P36)[0])?.id ?? "")?.labels, locale.labels) ?? "";
+			return /(^|[^特])区$|district\b/i.test(seat) ? ["行政中心", "Administrative seat"] : ["首府", "Capital"];
+		},
+		parts: [{ property: "P36", kind: "item", limit: 2 }],
+	},
 	{ label: ["官方语言", "Official language"], parts: [{ property: "P37", kind: "item", limit: 6 }] },
 	{ label: ["货币", "Currency"], parts: [{ property: "P38", kind: "item", limit: 2 }] },
 	{ label: ["作者", "Author"], parts: [{ property: "P50", kind: "item", limit: 3 }] },
@@ -164,6 +190,8 @@ const FACTS: FactSpec[] = [
 	{ label: ["主演", "Starring"], parts: [{ property: "P161", kind: "item", limit: 4 }] },
 	{ label: ["平台", "Platform"], parts: [{ property: "P400", kind: "item", limit: 4 }] },
 	{ label: ["开发者", "Developer"], parts: [{ property: "P178", kind: "item", limit: 2 }] },
+	// A link says less about a thing than anything else here, so it comes last.
+	{ label: ["官方网站", "Official website"], parts: [{ property: "P856", kind: "url" }] },
 ];
 
 /** Family and the people and things around a subject, closest first. */
@@ -206,15 +234,114 @@ function current(claims: WbClaim[] | undefined): WbClaim[] {
 	return preferred.length > 0 ? preferred : live;
 }
 
-/** The things a property points at, or nothing when it is a list rather than a fact. */
-function itemIds(entity: WbEntity, property: string, limit: number): string[] {
-	const claims = entity.claims?.[property] ?? [];
-	if (claims.length === 0 || claims.length > LIST_LIKE) return [];
+/** A Wikidata time as days, so that two can be compared; a year or a month counts from its first day. */
+function days(time: unknown): number | undefined {
+	const match = typeof time === "string" ? /^([+-])(\d+)-(\d{2})-(\d{2})/.exec(time) : null;
+	if (!match) return undefined;
+	const date = new Date(0);
+	date.setUTCHours(0, 0, 0, 0);
+	date.setUTCFullYear(Number(match[2]) * (match[1] === "-" ? -1 : 1), Math.max(1, Number(match[3])) - 1, Math.max(1, Number(match[4])));
+	return date.getTime() / 86_400_000;
+}
+
+/** When a statement starts and ends, from its qualifiers. */
+function spanOf(claim: WbClaim): { start?: number; end?: number } {
+	// A time that is not known to at least the year is not a time.
+	const at = (property: string) => {
+		const value = claim.qualifiers?.[property]?.[0]?.datavalue?.value;
+		const time = typeof value === "object" && value !== null ? (value as WbValue) : undefined;
+		return time && time.precision !== undefined && time.precision >= 7 ? days(time.time) : undefined;
+	};
+	return { start: at("P580"), end: at("P582") };
+}
+
+/** When the subject was born and died. */
+function lifeOf(entity: WbEntity): { start?: number; end?: number } {
+	const at = (property: string) => days(valueOf(current(entity.claims?.[property])[0])?.time);
+	return { start: at("P569"), end: at("P570") };
+}
+
+/** Whether a statement still holds: nothing ends it, or what ends it is the end of the subject's life. */
+function isHeld(claim: WbClaim, life: { end?: number }): boolean {
+	const end = spanOf(claim).end;
+	return end === undefined || (life.end !== undefined && end >= life.end - 365);
+}
+
+/** The statements of a property in the order a card shows them. */
+function statements(entity: WbEntity, part: FactPart): WbClaim[] {
+	const claims = current(entity.claims?.[part.property]);
+	if (part.order !== "held" && part.order !== "current") return claims;
+	const life = lifeOf(entity);
+	const recorded = new Map(claims.map((claim, index) => [claim, index]));
+	const start = (claim: WbClaim) => spanOf(claim).start ?? -Infinity;
+	// What is still held lasts until today.
+	const length = (claim: WbClaim) => {
+		const { start: from, end } = spanOf(claim);
+		const began = from ?? life.start;
+		if (began === undefined) return 0;
+		return Math.max(0, (end ?? life.end ?? Date.now() / 86_400_000) - began);
+	};
+	const held = claims.filter((claim) => isHeld(claim, life)).sort((a, b) => start(a) - start(b) || recorded.get(a)! - recorded.get(b)!);
+	const before = claims.filter((claim) => !isHeld(claim, life)).sort((a, b) => length(b) - length(a) || recorded.get(a)! - recorded.get(b)!);
+	// Citizenship held for a few years each is history: what is held names itself, and what came before only when that was one thing.
+	return part.order === "current" ? (held.length >= 2 ? held : held.concat(before.slice(0, 2 - held.length))) : held.concat(before);
+}
+
+/** The things a property points at, in the card's order, each once. */
+function itemIds(entity: WbEntity, part: Pick<FactPart, "property" | "order" | "except">): string[] {
+	const except = new Set((part.except ? current(entity.claims?.[part.except]) : []).flatMap((claim) => valueOf(claim)?.id ?? []));
 	const out: string[] = [];
-	for (const claim of current(claims)) {
+	for (const claim of statements(entity, { kind: "item", ...part })) {
 		const id = valueOf(claim)?.id;
-		if (id && !out.includes(id)) out.push(id);
-		if (out.length >= limit) break;
+		if (id && !out.includes(id) && !except.has(id)) out.push(id);
+	}
+	return out;
+}
+
+/** The occupations as a reader would list them: what the description calls the subject first, a job left years ago last. */
+function described(entity: WbEntity, property: string, ids: string[], names: Map<string, WbEntity>, locale: KnowledgeLocale): FactLine[] {
+	const label = (id: string) => firstName(names.get(id)?.labels, locale.labels);
+	const description = locale.labels.flatMap((language) => entity.descriptions?.[language]?.value?.toLowerCase() ?? []);
+	const known = new Set(ids.flatMap((id) => label(id)?.toLowerCase() ?? []));
+	/**
+	 * Where a name stands in the descriptions, as [by, line, place]: a name found as it is
+	 * comes before one that only ends in a name that is found ("理论物理学家" with
+	 * "物理学家", "文学评论家" with "评论家"). A mere ending such as "学家" is not a name.
+	 */
+	const place = (name: string): number => {
+		const find = (part: string) => {
+			for (const [line, text] of description.entries()) {
+				const at = text.indexOf(part);
+				if (at >= 0) return line * 1e6 + at;
+			}
+			return undefined;
+		};
+		if (!name) return Number.MAX_SAFE_INTEGER;
+		const exact = find(name);
+		if (exact !== undefined) return exact;
+		const words = name.split(" ");
+		const endings = CJK.test(name) ? Array.from({ length: name.length - 2 }, (_, at) => name.slice(at + 1)) : words.slice(1).map((_, at) => words.slice(at + 1).join(" "));
+		for (const part of endings) {
+			if (part.length < 3 && !known.has(part)) continue;
+			const found = find(part);
+			if (found !== undefined) return 1e12 + found;
+		}
+		return 2e12;
+	};
+	const life = lifeOf(entity);
+	// A job the subject left years ago is named after the ones kept.
+	const gone = new Set(ids.filter((id) => current(entity.claims?.[property]).every((claim) => valueOf(claim)?.id !== id || !isHeld(claim, life))));
+	const ranked = ids
+		.map((id, index) => {
+			const name = label(id)?.toLowerCase() ?? "";
+			return { id, index, name, at: place(name) };
+		})
+		.sort((a, b) => a.at - b.at || Number(gone.has(a.id)) - Number(gone.has(b.id)) || a.index - b.index);
+	const out: FactLine[] = [];
+	for (const { id, name } of ranked) {
+		// "物理学家、理论物理学家" says one thing twice.
+		if (!name || out.some((shown) => shown.text.toLowerCase().includes(name) || name.includes(shown.text.toLowerCase()))) continue;
+		out.push({ id, text: label(id)! });
 	}
 	return out;
 }
@@ -275,15 +402,20 @@ export function formatQuantity(amount: string | undefined, unit: string | undefi
 	return measure ? (style === "zh" ? `${text}${measure}` : `${text} ${measure}`) : text;
 }
 
-function renderPart(entity: WbEntity, part: FactPart, names: Map<string, WbEntity>, locale: KnowledgeLocale): { text: string; url?: string }[] {
-	const claims = entity.claims?.[part.property] ?? [];
+function renderPart(entity: WbEntity, part: FactPart, names: Map<string, WbEntity>, locale: KnowledgeLocale): FactLine[] {
 	if (part.kind === "item") {
-		return itemIds(entity, part.property, part.limit ?? 1).flatMap((id) => {
-			const label = firstName(names.get(id)?.labels, locale.labels);
-			return label ? [{ text: label }] : [];
-		});
+		const ids = itemIds(entity, part);
+		const lines =
+			part.order === "described"
+				? described(entity, part.property, ids, names, locale)
+				: ids.flatMap((id) => {
+						const label = firstName(names.get(id)?.labels, locale.labels);
+						return label ? [{ id, text: label }] : [];
+					});
+		// A thing with no name in a language the reader reads is left out rather than shown as a number.
+		return lines.slice(0, part.limit ?? 1);
 	}
-	const claim = current(claims)[0];
+	const claim = current(entity.claims?.[part.property])[0];
 	if (part.kind === "url") {
 		// Shown as the site's name; the link is the whole address.
 		const link = typeof claim?.mainsnak?.datavalue?.value === "string" ? (claim.mainsnak.datavalue.value as string) : "";
@@ -303,9 +435,14 @@ function renderPart(entity: WbEntity, part: FactPart, names: Map<string, WbEntit
 	return [{ text: point ? (locale.style === "zh" ? `${text}（${point}）` : `${text} (${point})`) : text }];
 }
 
-/** The lines of the card's fact table, best first and at most `MAX_FACTS`. */
-export function knowledgeFacts(entity: WbEntity, names: Map<string, WbEntity>, locale: KnowledgeLocale): NonNullable<Infobox["attributes"]> {
+/** The card's fact table, best first and at most `MAX_FACTS`, and every thing it names. */
+function factTable(
+	entity: WbEntity,
+	names: Map<string, WbEntity>,
+	locale: KnowledgeLocale,
+): { facts: NonNullable<Infobox["attributes"]>; shown: Set<string> } {
 	const facts: NonNullable<Infobox["attributes"]> = [];
+	const shown = new Set<string>();
 	const zh = locale.style === "zh";
 	for (const spec of FACTS) {
 		if (facts.length >= MAX_FACTS) break;
@@ -316,10 +453,19 @@ export function knowledgeFacts(entity: WbEntity, names: Map<string, WbEntity>, l
 			.map((line) => line.map((item) => item.text).join(zh ? "、" : ", "))
 			.filter(Boolean)
 			.join(zh ? "，" : ", ");
+		// Two lines saying the same thing ("所在地: 美国", "国家: 美国") say it once.
+		if (value === "" || facts.some((fact) => fact.value === value)) continue;
 		const url = lines.flat().find((item) => item.url)?.url;
-		facts.push({ label: spec.label[zh ? 0 : 1], value, ...(url ? { url } : {}) });
+		const label = typeof spec.label === "function" ? spec.label(entity, names, locale) : spec.label;
+		for (const line of lines.flat()) if (line.id) shown.add(line.id);
+		facts.push({ label: label[zh ? 0 : 1], value, ...(url ? { url } : {}) });
 	}
-	return facts;
+	return { facts, shown };
+}
+
+/** The lines of the card's fact table, best first and at most `MAX_FACTS`. */
+export function knowledgeFacts(entity: WbEntity, names: Map<string, WbEntity>, locale: KnowledgeLocale): NonNullable<Infobox["attributes"]> {
+	return factTable(entity, names, locale).facts;
 }
 
 /** Things worth a card under "people also search for", skipping what the fact table already names when it can. */
@@ -327,7 +473,8 @@ export function relatedIds(entity: WbEntity, shown: ReadonlySet<string>): string
 	const fresh: string[] = [];
 	const repeats: string[] = [];
 	for (const property of RELATED) {
-		for (const id of itemIds(entity, property, MAX_RELATED)) {
+		if ((entity.claims?.[property]?.length ?? 0) > LIST_LIKE) continue;
+		for (const id of itemIds(entity, { property })) {
 			if (SKIPPED_ITEMS.has(id) || fresh.includes(id) || repeats.includes(id)) continue;
 			(shown.has(id) ? repeats : fresh).push(id);
 		}
@@ -383,6 +530,61 @@ function soft<T>(work: Promise<T>): Promise<T | undefined> {
 	);
 }
 
+/** The pictures among files, in the order asked for. Icons, flags and letterheads are vector art or small; a photo is none of those. */
+function filePictures(files: string[], pages: WikiPage[] | undefined): InfoboxImage[] {
+	const byTitle = new Map((pages ?? []).map((page) => [page.title, page]));
+	const out: InfoboxImage[] = [];
+	for (const name of files) {
+		const info = byTitle.get(name)?.imageinfo?.[0];
+		if (!info || !PICTURE_MIME.test(info.mime ?? "")) continue;
+		const ratio = (info.width ?? 0) / Math.max(1, info.height ?? 1);
+		if ((info.width ?? 0) < 400 || (info.height ?? 0) < 240 || ratio < 0.4 || ratio > 3.2) continue;
+		const image = picture(info.thumburl, info.thumbwidth, info.thumbheight, 200);
+		if (image) out.push(image);
+	}
+	return out;
+}
+
+async function filePicturesOf(locale: KnowledgeLocale, files: string[], signal: AbortSignal): Promise<InfoboxImage[]> {
+	if (files.length === 0) return [];
+	const body = await fetchJson<WikiQuery>(
+		wikiApi(locale, { action: "query", titles: files.join("|"), prop: "imageinfo", iiprop: "url|size|mime", iiurlwidth: "480" }),
+		step(signal),
+	);
+	return filePictures(files, body.query?.pages);
+}
+
+/** Pictures each once, by the file they show. */
+function gallery(images: (InfoboxImage | undefined)[]): InfoboxImage[] {
+	const seen = new Set<string>();
+	const out: InfoboxImage[] = [];
+	for (const image of images) {
+		if (!image) continue;
+		const file = fileOf(image.src);
+		if (seen.has(file)) continue;
+		seen.add(file);
+		out.push(image);
+	}
+	return out.slice(0, MAX_IMAGES);
+}
+
+/** Whether the subject is a person: a person is shown in pictures of themselves, whatever else the article illustrates. */
+function isPerson(entity: WbEntity): boolean {
+	return current(entity.claims?.P31).some((claim) => valueOf(claim)?.id === "Q5");
+}
+
+/** The files Wikidata keeps as pictures of the subject, the preferred ones first. */
+function depictionFiles(entity: WbEntity): string[] {
+	return (entity.claims?.P18 ?? [])
+		.filter((claim) => claim.rank !== "deprecated")
+		.sort((a, b) => Number(b.rank === "preferred") - Number(a.rank === "preferred"))
+		.flatMap((claim) => {
+			const name = claim.mainsnak?.datavalue?.value;
+			return typeof name === "string" && PICTURE_FILE.test(name) ? [`File:${name}`] : [];
+		})
+		.slice(0, MAX_IMAGES);
+}
+
 /** Other pictures from the article, in the order it shows them: the infobox portrait first, the rest below. */
 async function articlePictures(locale: KnowledgeLocale, title: string, signal: AbortSignal): Promise<InfoboxImage[]> {
 	// A parsed page names its pictures without the namespace they live in.
@@ -391,26 +593,28 @@ async function articlePictures(locale: KnowledgeLocale, title: string, signal: A
 		.filter((name) => PICTURE_FILE.test(name))
 		.slice(0, 36)
 		.map((name) => `File:${name}`);
-	const out: InfoboxImage[] = [];
-	// Twelve long names at a time keeps the request address short.
-	for (let at = 0; at < files.length && out.length < MAX_IMAGES; at += 12) {
-		const batch = files.slice(at, at + 12);
-		const body = await fetchJson<WikiQuery>(
-			wikiApi(locale, { action: "query", titles: batch.join("|"), prop: "imageinfo", iiprop: "url|size|mime", iiurlwidth: "480" }),
-			step(signal),
-		);
-		const byTitle = new Map((body.query?.pages ?? []).map((page) => [page.title, page]));
-		for (const name of batch) {
-			const info = byTitle.get(name)?.imageinfo?.[0];
-			// Icons, flags and letterheads are vector art or small; a photo is none of those.
-			if (!info || !PICTURE_MIME.test(info.mime ?? "")) continue;
-			const ratio = (info.width ?? 0) / Math.max(1, info.height ?? 1);
-			if ((info.width ?? 0) < 400 || (info.height ?? 0) < 240 || ratio < 0.4 || ratio > 3.2) continue;
-			const image = picture(info.thumburl, info.thumbwidth, info.thumbheight, 200);
-			if (image) out.push(image);
-		}
+	// Twelve long names at a time keeps each request address short; the batches are asked together.
+	const batches: string[][] = [];
+	for (let at = 0; at < files.length; at += 12) batches.push(files.slice(at, at + 12));
+	const found = await Promise.all(batches.map((batch) => filePicturesOf(locale, batch, signal)));
+	return found.flat().slice(0, MAX_IMAGES);
+}
+
+/** How many things a property may name and still have their names looked up, so that an order that needs the names can choose among them. */
+const LOOKUP = 24;
+/** Photographs are JPEG; a map or a chart beside a person's article is not a picture of them. */
+const PHOTO = /\.jpe?g$/i;
+/** How a file is named when it shows a paper, a drawing or a building rather than the person whose article holds it. */
+const NOT_A_PORTRAIT = /certificat|document|letter|signature|logo|(?<![a-z])map(?![a-z])|chart|diagram|stamp|cover|poster|banner|plaque|house|building|grave|tomb|签名|证书|文件|地图|图表|封面|邮票|故居|墓/i;
+
+/** Whether an article picture can be a picture of a person. */
+function ofPerson(image: InfoboxImage): boolean {
+	if (!PHOTO.test(image.src)) return false;
+	try {
+		return !NOT_A_PORTRAIT.test(decodeURIComponent(image.src.split(/[?#]/)[0]!.split("/").pop() ?? ""));
+	} catch {
+		return true;
 	}
-	return out;
 }
 
 async function readEntity(id: string, locale: KnowledgeLocale, signal: AbortSignal): Promise<WbEntity | undefined> {
@@ -424,9 +628,10 @@ async function readEntity(id: string, locale: KnowledgeLocale, signal: AbortSign
 async function describe(entity: WbEntity, locale: KnowledgeLocale, signal: AbortSignal): Promise<Pick<Infobox, "subtitle" | "attributes" | "related">> {
 	// For a reader who asked for a script (simplified Chinese), only a description in that script will do.
 	const subtitle = firstName(entity.descriptions, locale.variant ? locale.labels.slice(0, 2) : locale.labels);
-	// Every thing the card could name is looked up together: the fact table's and the related cards'.
-	const shown = new Set(FACTS.flatMap((spec) => spec.parts.flatMap((part) => (part.kind === "item" ? itemIds(entity, part.property, part.limit ?? 1) : []))));
-	const wanted = [...new Set([...shown, ...relatedIds(entity, shown)])].slice(0, 96);
+	// Every thing the card could name is looked up together: whichever of them its orderings may put in the fact table, and the related cards'.
+	const named = FACTS.flatMap((spec) => spec.parts.flatMap((part) => (part.kind === "item" ? itemIds(entity, part).slice(0, LOOKUP) : [])));
+	const nobody = new Set<string>();
+	const wanted = [...new Set([...named, ...relatedIds(entity, nobody), ...relatedIds(entity, new Set(named))])].slice(0, 96);
 	const names = new Map<string, WbEntity>();
 	for (let at = 0; at < wanted.length; at += 48) {
 		const batch = wanted.slice(at, at + 48);
@@ -444,7 +649,7 @@ async function describe(entity: WbEntity, locale: KnowledgeLocale, signal: Abort
 			if (entry) names.set(id, entry);
 		}
 	}
-	const facts = knowledgeFacts(entity, names, locale);
+	const { facts, shown } = factTable(entity, names, locale);
 	const base = { subtitle, ...(facts.length > 0 ? { attributes: facts } : {}) };
 
 	const related: (InfoboxRelated & { page: string; repeat: boolean })[] = [];
@@ -508,24 +713,16 @@ async function collect(box: Infobox, locale: KnowledgeLocale, signal: AbortSigna
 	const main = picture(page.thumbnail?.source, page.thumbnail?.width, page.thumbnail?.height, 120);
 	if (main) out.thumbnail = main.src;
 	const item = page.pageprops?.wikibase_item;
-	const [pictures, entity] = await Promise.all([
-		soft(articlePictures(locale, page.title ?? box.title, signal)),
-		item ? soft(readEntity(item, locale, signal)) : Promise.resolve(undefined),
-	]);
-	if (main || (pictures && pictures.length > 0)) {
-		const seen = new Set<string>();
-		const images: InfoboxImage[] = [];
-		for (const image of [main, ...(pictures ?? [])]) {
-			if (!image) continue;
-			const file = fileOf(image.src);
-			if (seen.has(file)) continue;
-			seen.add(file);
-			images.push(image);
-		}
-		if (images.length > 0) out.images = images.slice(0, MAX_IMAGES);
-	}
+	// The article's other pictures take the longest of anything asked here. Nothing
+	// waits for them but the pictures themselves: the facts are collected meanwhile.
+	const parsing = soft(articlePictures(locale, page.title ?? box.title, signal));
+	const entity = item ? await soft(readEntity(item, locale, signal)) : undefined;
+	// A person is shown in pictures of themselves: Wikidata's own first, then such photographs of the article.
+	const person = entity ? isPerson(entity) : false;
+	let likeness: InfoboxImage[] = [];
 	if (entity) {
-		const details = await soft(describe(entity, locale, signal));
+		const [details, portraits] = await Promise.all([soft(describe(entity, locale, signal)), soft(filePicturesOf(locale, person ? depictionFiles(entity) : [], signal))]);
+		likeness = portraits ?? [];
 		if (details) {
 			// Wikidata describes a subject in the reader's own script; the article's
 			// short description is not always converted to it. Otherwise the article's own wins.
@@ -538,6 +735,9 @@ async function collect(box: Infobox, locale: KnowledgeLocale, signal: AbortSigna
 		}
 	}
 	if (locale.variant) await soft(localize(out, locale, signal));
+	const pictures = (await parsing) ?? [];
+	const images = person ? gallery([main, ...likeness, ...pictures.filter(ofPerson)]) : gallery([main, ...pictures]);
+	if (images.length > 0) out.images = images;
 	return out;
 }
 
@@ -582,7 +782,7 @@ export interface KnowledgeDeps {
  */
 export async function enrichKnowledge(box: Infobox, language: string, deps: KnowledgeDeps = {}): Promise<Infobox> {
 	const locale = knowledgeLocale(language);
-	const key = ["knowledge", "v2", locale.wiki, locale.variant ?? "", box.title].join("|");
+	const key = ["knowledge", "v3", locale.wiki, locale.variant ?? "", box.title].join("|");
 	return once(key, async () => {
 		try {
 			const hit = await deps.cache?.get(key);

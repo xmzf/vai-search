@@ -8,10 +8,11 @@ import type { Infobox } from "../../src/search/searxng.ts";
 /**
  * The story of what was asked about, beside the results. When the header
  * above the results already shows the name and pictures (`brief` is false)
- * this holds the rest: the article's opening, every fact, and what to look
- * up next. A thin subject gets the whole card here instead.
+ * this holds the rest: the article's opening, the facts that are not yet
+ * cards (`shown` of them are), and what to look up next. A thin subject gets
+ * the whole card here instead.
  */
-export function KnowledgePanel({ box, brief = false }: { box: Infobox; brief?: boolean }) {
+export function KnowledgePanel({ box, brief = false, shown = 0 }: { box: Infobox; brief?: boolean; shown?: number }) {
 	const t = useT();
 	const [failed, setFailed] = useState(false);
 	const facts = box.attributes ?? [];
@@ -40,7 +41,7 @@ export function KnowledgePanel({ box, brief = false }: { box: Infobox; brief?: b
 				<h2 class="knowledge-heading">{t("knowledge.about")}</h2>
 			)}
 			<CardText box={box} max={brief ? 520 : 1100} lines={brief ? undefined : 8} />
-			<FactTable facts={facts} />
+			<FactTable facts={facts.slice(shown)} />
 			{!brief && box.related && (
 				<section class="knowledge-related">
 					<h3 class="section-title">{t("knowledge.related")}</h3>

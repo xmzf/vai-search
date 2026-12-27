@@ -1,7 +1,7 @@
 import { useState } from "preact/hooks";
 import { Icon } from "./Icon.tsx";
 import { ImagePreview } from "./ImageGrid.tsx";
-import { CardText, FactTable, RelatedCards } from "./KnowledgeParts.tsx";
+import { CARDED, CardText, FactTable, RelatedCards } from "./KnowledgeParts.tsx";
 import { imageUrl } from "../format.ts";
 import { useT } from "../prefs.ts";
 import { truncate } from "../../src/search/text.ts";
@@ -9,8 +9,6 @@ import type { Infobox } from "../../src/search/searxng.ts";
 
 /** Pictures on a card: one large, then the article's next ones around it. */
 const PICTURES = 5;
-/** The cards beside the pictures; the table further down lists the rest. */
-const CARDS = 4;
 
 /** The same picture larger: Wikimedia writes the size into its address. */
 function larger(src: string): string {
@@ -34,7 +32,7 @@ export function EntityHeader({ box }: { box: Infobox }) {
 	const [selected, setSelected] = useState<number>();
 	const pictures = (box.images ?? []).filter((image) => image.src).slice(0, PICTURES);
 	const facts = box.attributes ?? [];
-	const story = Boolean(box.content) || facts.length > CARDS || Boolean(box.related?.length);
+	const story = Boolean(box.content) || facts.length > CARDED || Boolean(box.related?.length);
 	const current = selected === undefined ? undefined : pictures[selected];
 
 	return (
@@ -76,7 +74,7 @@ export function EntityHeader({ box }: { box: Infobox }) {
 			</div>
 			{facts.length > 0 ? (
 				<ul class="entity-facts">
-					{facts.slice(0, CARDS).map((fact) => (
+						{facts.slice(0, CARDED).map((fact) => (
 						<li class="entity-fact" key={fact.label}>
 							<span class="entity-fact-label">{fact.label}</span>
 								<span class="entity-fact-value">
@@ -102,7 +100,7 @@ export function EntityHeader({ box }: { box: Infobox }) {
 					</button>
 					<div class="entity-details" hidden={!open}>
 						<CardText box={box} />
-						<FactTable facts={facts} />
+						<FactTable facts={facts.slice(CARDED)} />
 						{box.related && (
 							<section class="knowledge-related">
 								<h3 class="section-title">{t("knowledge.related")}</h3>
