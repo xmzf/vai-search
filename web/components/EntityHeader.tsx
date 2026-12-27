@@ -15,10 +15,21 @@ function larger(src: string): string {
 	return /\/(4\d\d|5\d\d|800|960)px-/.test(src) ? src.replace(/\/\d+px-/, "/1280px-") : src;
 }
 
-/** A Chinese date is written with its place after it; the two read better on lines of their own. */
-function factLines(value: string): string[] {
-	const lines = /^\d/.test(value) ? value.split("，") : [value];
-	return lines.length <= 3 ? lines : [value];
+/** One piece of a fact's value, as the card writes it. */
+interface FactPiece {
+	text: string;
+	/** One thing in a list: it moves to the next line whole rather than being cut in two. */
+	whole?: boolean;
+}
+
+/** A Chinese date is written with its place after it; the two read better on lines of their own. A list breaks between its things. */
+function factPieces(value: string): FactPiece[] {
+	if (/^\d/.test(value)) {
+		const lines = value.split("，");
+		if (lines.length <= 3) return lines.map((text) => ({ text }));
+	}
+	if (value.includes("、")) return value.split(/(?<=、)/).filter(Boolean).map((text) => ({ text, whole: true }));
+	return [{ text: value }];
 }
 
 /**
@@ -83,7 +94,11 @@ export function EntityHeader({ box }: { box: Infobox }) {
 											{fact.value}
 										</a>
 									) : (
-										factLines(fact.value).map((line) => <span key={line}>{line}</span>)
+										factPieces(fact.value).map((piece) => (
+											<span key={piece.text} class={piece.whole ? "entity-fact-item" : undefined}>
+												{piece.text}
+											</span>
+										))
 									)}
 								</span>
 						</li>

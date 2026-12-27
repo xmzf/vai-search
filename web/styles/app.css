@@ -2014,6 +2014,12 @@ body:has(dialog[open]) {
 	display: block;
 }
 
+/* One thing in a list moves to the next line whole rather than being cut in two. */
+.entity-fact-value > .entity-fact-item {
+	display: inline-block;
+	max-width: 100%;
+}
+
 .entity-fact-value a {
 	color: var(--md-sys-color-primary);
 }
