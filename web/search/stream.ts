@@ -33,7 +33,7 @@ export function searchBody(params: SearchParams, lang: string): SearchBody {
 	};
 }
 
-/** The request was refused before any result; `status` is the HTTP status. */
+/** A request or stream failure. In-band failures use a synthetic 5xx status. */
 export class SearchFailure extends Error {
 	readonly status: number;
 	readonly code?: unknown;
@@ -47,10 +47,11 @@ export class SearchFailure extends Error {
 
 /**
  * POSTs the search and hands every event to `onEvent` as it arrives. Resolves
- * when the stream ends; rejects with `SearchFailure` when the request itself
- * is turned away, or with a network error when the service cannot be reached.
+ * when the stream ends after a completion event. An overview may follow
+ * completion, so keep reading until the response really closes.
  */
 export async function streamSearch(body: SearchBody, onEvent: (event: SearchEvent) => void, signal: AbortSignal): Promise<void> {
+	signal.throwIfAborted();
 	const options = {
 		method: "POST",
 		headers: { "content-type": "application/json" },
@@ -75,22 +76,54 @@ export async function streamSearch(body: SearchBody, onEvent: (event: SearchEven
 	const reader = response.body.getReader();
 	const decoder = new TextDecoder();
 	let buffer = "";
-	for (;;) {
-		const { value, done } = await reader.read();
-		if (done) break;
-		buffer += decoder.decode(value, { stream: true });
-		let newline = buffer.indexOf("\n");
-		while (newline !== -1) {
-			const line = buffer.slice(0, newline).trim();
-			buffer = buffer.slice(newline + 1);
-			newline = buffer.indexOf("\n");
-			if (line.length === 0) continue;
-			try {
-				onEvent(JSON.parse(line) as SearchEvent);
-			} catch {
-				// A damaged line costs one row, not the search.
+	let completed = false;
+	let partial = false;
+	function consume(line: string): void {
+		if (!line.trim()) return;
+		let event: SearchEvent | { type: "error" } | null;
+		try {
+			event = JSON.parse(line);
+		} catch {
+			// A damaged line costs one row, not the search.
+			return;
+		}
+		if (!event || typeof event.type !== "string") return;
+		if (event.type === "error") throw new SearchFailure(500, "");
+		if (event.type === "done") completed = true;
+		if (event.type === "ai_partial") partial = true;
+		if (event.type === "ai") partial = false;
+		onEvent(event);
+		signal.throwIfAborted();
+	}
+
+	const cancel = () => { void reader.cancel().catch(() => {}); };
+	signal.addEventListener("abort", cancel, { once: true });
+	try {
+		signal.throwIfAborted();
+		for (;;) {
+			const { value, done } = await reader.read();
+			signal.throwIfAborted();
+			const chunk = decoder.decode(value, { stream: !done });
+			// Scan only the new chunk, even when a long row spans many reads.
+			let start = 0;
+			for (let end = chunk.indexOf("\n"); end !== -1; end = chunk.indexOf("\n", start)) {
+				consume(buffer + chunk.slice(start, end));
+				buffer = "";
+				start = end + 1;
+			}
+			buffer += chunk.slice(start);
+			if (done) {
+				consume(buffer);
+				break;
 			}
 		}
+		if (!completed || partial) throw new SearchFailure(502, "");
+	} catch (error) {
+		cancel();
+		throw error;
+	} finally {
+		signal.removeEventListener("abort", cancel);
+		reader.releaseLock();
 	}
 }
 

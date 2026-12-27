@@ -4,8 +4,8 @@
  * Adapted from Jev Search (https://github.com/superagents-lab/jev-search),
  * MIT License, Copyright (c) 2026 Search1API.
  */
-import { tidyUrl } from "./text.ts";
 import type { SourceId } from "./sources.ts";
+import { hostOf } from "./text.ts";
 import type { ResultKind } from "./types.ts";
 
 /** One hit after scoring. Engine facts are copied from RawResult. */
@@ -82,22 +82,29 @@ export function titleKey(title: string): string {
 	return text
 		.replace(/[^\p{L}\p{N}]+/gu, " ")
 		.trim()
-		.split(" ")
-		.slice(0, 8)
+		.split(" ", 8)
 		.join(" ");
 }
 
 /** Host + path + the query params that identify content, minus tracking noise. */
 export function canonicalUrl(url: string): string {
 	try {
-		const parsed = new URL(tidyUrl(url));
-		let host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+		const parsed = new URL(url);
+		let host = hostOf(parsed);
 		if (host === "twitter.com") host = "x.com";
-		// Video and question sites put the content id in the query string.
-		const identifying = [...parsed.searchParams.entries()].filter(([key]) => /^(v|id|t|q|doi|item|list)$/.test(key));
+		if (parsed.port) host += `:${parsed.port}`;
 		const path = parsed.pathname.replace(/\/+$/, "").toLowerCase();
-		const query = identifying.map(([key, value]) => `${key}=${value}`).join("&");
-		return `${host}${path}${query ? `?${query}` : ""}`;
+		if (!parsed.search) return host + path;
+
+		// Retain only identifying parameters. Sort names and re-encode values
+		// so that an embedded "&id=" cannot collide with a separate parameter.
+		const identifying = new URLSearchParams();
+		for (const [key, value] of parsed.searchParams) {
+			if (/^(v|id|t|q|doi|item|list)$/.test(key)) identifying.append(key, value);
+		}
+		if (!identifying.size) return host + path;
+		identifying.sort();
+		return `${host}${path}?${identifying}`;
 	} catch {
 		return url;
 	}
@@ -131,6 +138,8 @@ export function clusterInOrder(items: RankedItem[]): Cluster[] {
 		const existing = byUrl.get(urlKey) ?? (tKey ? byTitle.get(tKey) : undefined);
 		if (existing) {
 			existing.others.push(item);
+			// A title match can introduce an alternate URL for this story.
+			byUrl.set(urlKey, existing);
 			continue;
 		}
 		const cluster: Cluster = { lead: item, others: [] };

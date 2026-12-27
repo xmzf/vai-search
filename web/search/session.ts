@@ -76,7 +76,12 @@ export function startState(params: SearchParams): SearchState {
 }
 
 export function failedState(state: SearchState, failure: Failure): SearchState {
-	return { ...state, status: "error", failure };
+	// A failed optional overview must not hide completed search results.
+	// A full answer can also arrive just before the connection drops.
+	if (state.status === "done" || (state.ai?.mode === "full" && state.ai.answer)) {
+		return { ...state, status: "done", ended: true, aiPartial: undefined };
+	}
+	return { ...state, status: "error", ended: true, aiPartial: undefined, failure };
 }
 
 export function restoredAnswer(params: SearchParams, answer: AiAnswer): SearchState {
@@ -102,19 +107,21 @@ export function reduce(state: SearchState, event: SearchEvent): SearchState {
 			return { ...state, intent: event, lanes };
 		}
 		case "found": {
-			if (!state.lanes[event.source]) return state;
+			if (state.lanes[event.source]?.status !== "pending") return state;
 			return { ...state, lanes: { ...state.lanes, [event.source]: { status: "found", count: event.count } } };
 		}
 		case "lane": {
-			const items = mergeItems(state.items, event.items);
 			const lane: LaneState = { status: event.error ? "failed" : "done", count: event.items.length };
 			if (event.error) lane.error = event.error;
+			const lanes = { ...state.lanes, [event.source]: lane };
+			if (event.items.length === 0) return { ...state, lanes };
+			const items = mergeItems(state.items, event.items);
 			return {
 				...state,
 				items,
 				// Rows already placed keep their order; the new ones slot in by score.
 				placement: place(state.placement, items, state.params.sort, false),
-				lanes: { ...state.lanes, [event.source]: lane },
+				lanes,
 			};
 		}
 		case "meta":

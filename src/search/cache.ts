@@ -7,10 +7,19 @@
  * the engines stay within their rate limits either way.
  */
 const MEMORY_LIMIT = 300;
+// At most ~8 MiB of UTF-16 payload, even for image-heavy lanes with inline icons.
+const MAX_CHARS = 4 * 1024 * 1024;
 const MIN_TTL_SECONDS = 600;
 
 const memory = new Map<string, { value: string; expires: number }>();
-const inFlight = new Map<string, Promise<unknown>>();
+let storedChars = 0;
+
+interface Flight<T> {
+	controller: AbortController;
+	promise: Promise<T>;
+	waiters: number;
+}
+const inFlight = new Map<string, Flight<unknown>>();
 
 export interface LaneCache {
 	get(key: string): Promise<string | null>;
@@ -27,25 +36,35 @@ export function hashKey(key: string): string {
 	return (hash >>> 0).toString(36).padStart(7, "0") + key.length.toString(36);
 }
 
+function forget(key: string): void {
+	const entry = memory.get(key);
+	if (!entry) return;
+	storedChars -= key.length + entry.value.length;
+	memory.delete(key);
+}
+
 function memoryGet(key: string): string | null {
 	const entry = memory.get(key);
 	if (!entry) return null;
 	if (entry.expires <= Date.now()) {
-		memory.delete(key);
+		forget(key);
 		return null;
 	}
+	// Refresh recency, never the expiration time.
+	memory.delete(key);
+	memory.set(key, entry);
 	return entry.value;
 }
 
 function memoryPut(key: string, value: string, ttlSeconds: number): void {
-	if (memory.size >= MEMORY_LIMIT) {
-		// Map iterates in insertion order: drop the oldest entries.
-		for (const oldest of memory.keys()) {
-			memory.delete(oldest);
-			if (memory.size < MEMORY_LIMIT) break;
-		}
+	forget(key);
+	const chars = key.length + value.length;
+	if (chars > MAX_CHARS || !Number.isFinite(ttlSeconds) || ttlSeconds <= 0) return;
+	while (memory.size >= MEMORY_LIMIT || storedChars + chars > MAX_CHARS) {
+		forget(memory.keys().next().value!);
 	}
 	memory.set(key, { value, expires: Date.now() + ttlSeconds * 1000 });
+	storedChars += chars;
 }
 
 /** The part of a Workers KV namespace used here, shared across every colo. */
@@ -97,6 +116,7 @@ export function memoryLaneCache(): LaneCache {
 /** Empties the in-memory layer and forgets the work in flight. */
 export function clearMemoryCache(): void {
 	memory.clear();
+	storedChars = 0;
 	inFlight.clear();
 }
 
@@ -145,13 +165,45 @@ function cacheUrl(key: string): string {
 }
 
 /**
- * Runs `work` once per key at a time: callers that arrive while it runs get
- * the same promise instead of starting a second engine call.
+ * Share one operation. A disconnected reader stops waiting immediately, but
+ * only the last reader to leave cancels the underlying request.
  */
-export function once<T>(key: string, work: () => Promise<T>): Promise<T> {
-	const running = inFlight.get(key) as Promise<T> | undefined;
-	if (running) return running;
-	const started = work().finally(() => inFlight.delete(key));
-	inFlight.set(key, started);
-	return started;
+export function once<T>(key: string, work: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (signal?.aborted) return Promise.reject(signal.reason);
+	let flight = inFlight.get(key) as Flight<T> | undefined;
+	if (!flight) {
+		const controller = new AbortController();
+		const promise = Promise.resolve().then(() => {
+			controller.signal.throwIfAborted();
+			return work(controller.signal);
+		}).finally(() => {
+			// An abandoned operation may settle after its replacement started.
+			if (inFlight.get(key) === flight) inFlight.delete(key);
+		});
+		flight = { controller, promise, waiters: 0 };
+		inFlight.set(key, flight);
+	}
+	const shared = flight;
+	shared.waiters++;
+	if (!signal) return shared.promise;
+	return new Promise<T>((resolve, reject) => {
+		const leave = () => {
+			if (--shared.waiters === 0) {
+				if (inFlight.get(key) === shared) inFlight.delete(key);
+				shared.controller.abort();
+			}
+			reject(signal.reason);
+		};
+		signal.addEventListener("abort", leave, { once: true });
+		shared.promise.then(
+			(value) => {
+				signal.removeEventListener("abort", leave);
+				resolve(value);
+			},
+			(error) => {
+				signal.removeEventListener("abort", leave);
+				reject(error);
+			},
+		);
+	});
 }

@@ -6,13 +6,23 @@ import { follow, searchHref } from "../router.ts";
 import { useStore } from "../store.ts";
 import { Icon } from "./Icon.tsx";
 
-export function AiHistory() {
+export function AiHistory({ showIcon = false }: { showIcon?: boolean }) {
 	const t = useT();
 	const scope = useStore(auth, (state) => state.historyScope);
 	const [open, setOpen] = useState(false);
 	return (
 		<>
-			<button type="button" class="text-button" disabled={!scope} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{t("ai.history.open")}</button>
+			<button
+				type="button"
+				class="text-button"
+				disabled={!scope}
+				aria-haspopup="dialog"
+				aria-expanded={open}
+				onClick={() => setOpen(true)}
+			>
+				{showIcon && <Icon name="history" size={19} />}
+				{t("ai.history.open")}
+			</button>
 			{open && scope && <HistoryDialog key={scope} scope={scope} onClose={() => setOpen(false)} />}
 		</>
 	);

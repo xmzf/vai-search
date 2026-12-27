@@ -21,14 +21,18 @@ const ENTITIES: Record<string, string> = {
 
 /** Decodes the HTML and XML entities engines leave in titles and snippets. */
 export function decodeEntities(text: string): string {
-	return text
-		.replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => safeCodePoint(Number.parseInt(hex, 16)))
-		.replace(/&#(\d+);/g, (_, dec: string) => safeCodePoint(Number(dec)))
-		.replace(/&([a-z]+);/gi, (match, name: string) => ENTITIES[name.toLowerCase()] ?? match);
+	if (!text.includes("&")) return text;
+	// Decode once, so an escaped ampersand cannot start a second entity.
+	return text.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (match, hex, decimal, name) => {
+		if (hex) return safeCodePoint(Number.parseInt(hex, 16));
+		if (decimal) return safeCodePoint(Number(decimal));
+		const value = ENTITIES[name.toLowerCase()];
+		return typeof value === "string" ? value : match;
+	});
 }
 
 function safeCodePoint(value: number): string {
-	return Number.isFinite(value) && value >= 0 && value <= 0x10ffff ? String.fromCodePoint(value) : "";
+	return value >= 0 && value <= 0x10ffff && (value < 0xd800 || value > 0xdfff) ? String.fromCodePoint(value) : "";
 }
 
 /** Tags that only style the text they wrap; removing them must not break a sentence. */
@@ -50,14 +54,17 @@ export function normalizeWhitespace(text: string): string {
 /** Truncates on a word boundary and marks the cut with an ellipsis. */
 export function truncate(text: string, max: number): string {
 	if (text.length <= max) return text;
-	const cut = text.slice(0, max);
+	const cut = text.slice(0, Math.max(0, max));
 	const at = cut.lastIndexOf(" ");
-	return `${cut.slice(0, at > max * 0.6 ? at : max)}…`;
+	if (at > max * 0.6) return `${cut.slice(0, at)}…`;
+	// A UTF-16 limit can bisect a supplementary character.
+	return `${cut.replace(/[\ud800-\udbff]$/, "")}…`;
 }
 
-export function hostOf(url: string): string {
+export function hostOf(url: string | URL): string {
 	try {
-		return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+		const parsed = typeof url === "string" ? new URL(url) : url;
+		return parsed.hostname.toLowerCase().replace(/^www\./, "");
 	} catch {
 		return "";
 	}
@@ -65,16 +72,22 @@ export function hostOf(url: string): string {
 
 /** Drops tracking parameters; used for display URLs and for matching duplicates. */
 export function tidyUrl(url: string): string {
+	return parseTidyUrl(url)?.href ?? url;
+}
+
+/** Return the cleaned URL directly for callers that also need its parts. */
+export function parseTidyUrl(url: string): URL | undefined {
 	try {
 		const parsed = new URL(url);
+		parsed.hash = "";
+		if (!parsed.search) return parsed;
 		const keep = [...parsed.searchParams.entries()].filter(([key]) => !/^(utm_|ref$|ref_|fbclid|gclid|igshid|share_id|rdt|si$|feature$)/i.test(key));
 		if (keep.length !== parsed.searchParams.size) {
 			parsed.search = keep.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
 		}
-		parsed.hash = "";
-		return parsed.toString();
+		return parsed;
 	} catch {
-		return url;
+		return undefined;
 	}
 }
 
@@ -85,16 +98,20 @@ export function tidyUrl(url: string): string {
  * machine's clock setting. Returns null for anything that is not a date.
  */
 export function normalizeDate(value: unknown): string | null {
-	if (value instanceof Date) return value.toISOString().replace(".000Z", "Z");
+	if (value instanceof Date) return Number.isFinite(value.getTime()) ? value.toISOString().replace(".000Z", "Z") : null;
 	if (typeof value !== "string" && typeof value !== "number") return null;
 	let text = String(value).trim();
 	if (!text) return null;
 
 	// "2024-01-01 00:00:00" and friends.
 	text = text.replace(/^(\d{4}-\d{2}-\d{2})[ t](\d{2}:\d{2}(?::\d{2})?(\.\d+)?)$/i, "$1T$2Z");
-	// Date-only values keep day precision.
-	if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {
-		return Number.isNaN(Date.parse(`${text}T00:00:00Z`)) ? null : text;
+	// Date.parse silently rolls e.g. February 30 into March. Check the
+	// original day before any timezone conversion and keep date precision.
+	const date = /^(\d{4}-\d{2}-\d{2})(?=[T ]|$)/i.exec(text)?.[1];
+	if (date) {
+		const day = Number(date.slice(8));
+		if ((text === date || day > 28) && new Date(`${date}T00:00:00Z`).getUTCDate() !== day) return null;
+		if (text === date) return date;
 	}
 	// A timestamp at exactly midnight is a date the engine padded with zeros.
 	const padded = /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?(?:Z|[+-]00:?00)?$/.test(text);
@@ -120,7 +137,7 @@ export function parseLooseDate(text: string | null | undefined, now = Date.now()
 		const amount = Number(relative[1]);
 		const unit = relative[2]!.toLowerCase();
 		const hours = { minute: 1 / 60, hour: 1, day: 24, week: 168, month: 720, year: 8760 }[unit];
-		if (hours !== undefined) return new Date(now - amount * hours * 3_600_000).toISOString().replace(".000Z", "Z");
+		if (hours !== undefined) return normalizeDate(new Date(now - amount * hours * 3_600_000));
 	}
 	const us = US_DATE.exec(text);
 	if (us) return normalizeDate(`${us[3]}-${us[1]!.padStart(2, "0")}-${us[2]!.padStart(2, "0")}`);
@@ -139,9 +156,10 @@ export function parseLooseDate(text: string | null | undefined, now = Date.now()
 export function parseDuration(value: unknown): number | null {
 	if (typeof value === "number" && Number.isFinite(value) && value >= 0) return Math.round(value);
 	if (typeof value !== "string") return null;
-	const parts = value.split(":").map((part) => Number.parseInt(part, 10));
-	if (parts.length === 0 || parts.length > 3 || parts.some((part) => Number.isNaN(part))) return null;
-	return parts.reduce((total, part) => total * 60 + part, 0);
+	const text = value.trim();
+	if (!/^\d+(?::[0-5]?\d){0,2}$/.test(text)) return null;
+	const seconds = text.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+	return Number.isSafeInteger(seconds) ? seconds : null;
 }
 
 /** "1600×914" → [width, height]. */

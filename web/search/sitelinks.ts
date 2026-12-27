@@ -2,7 +2,7 @@
  * Site links: when one site fills several rows, its home page is shown once
  * with a few of that site's other pages folded under it, as search engines do.
  */
-import { hostOf, tidyUrl } from "../../src/search/text.ts";
+import { hostOf, parseTidyUrl } from "../../src/search/text.ts";
 import type { RankedItem } from "../../src/search/rank.ts";
 
 export interface Sitelink {
@@ -27,8 +27,7 @@ export interface Placed {
 }
 
 const MAX_LINKS = 4;
-/** Fewer pages than this from one site are just results. */
-const MIN_PAGES = 3;
+const MIN_LINKS = 2;
 
 /** Hosts whose pages belong to different people: a profile, a video, a repository. */
 const PLATFORMS = new Set([
@@ -80,20 +79,48 @@ const PLATFORMS = new Set([
 /** Labels that sit under a country's top-level domain, as in `co.uk` or `com.cn`. */
 const SECOND_LEVEL = new Set(["co", "com", "org", "net", "gov", "edu", "ac", "go", "or", "ne", "gr", "in", "biz", "info", "name", "pro", "sch", "mil", "metro"]);
 
+/** Each tenant has its own site, including any subdomains below it. */
+const HOSTING_SUFFIXES = new Set(["github.io", "gitlab.io", "pages.dev", "vercel.app", "netlify.app", "wordpress.com", "blogspot.com"]);
+
+function isPlatform(host: string): boolean {
+	for (;;) {
+		if (PLATFORMS.has(host)) return true;
+		const dot = host.indexOf(".");
+		if (dot < 0) return false;
+		host = host.slice(dot + 1);
+	}
+}
+
 /** The name a site is known by: `un.org`, not `news.un.org`; `bbc.co.uk` stays whole. */
 export function siteOf(url: string): string {
-	const parts = hostOf(url).split(".");
-	if (parts.length > 2 && parts.at(-1)!.length === 2 && SECOND_LEVEL.has(parts.at(-2)!)) return parts.slice(-3).join(".");
-	return parts.slice(-2).join(".");
+	return siteForHost(hostOf(url).replace(/\.$/, ""));
+}
+
+function siteForHost(host: string): string {
+	if (/^[\d.]+$/.test(host)) return host;
+	const parts = host.split(".");
+	const suffix = parts.slice(-2).join(".");
+	const country = parts.at(-1)!.length === 2 && SECOND_LEVEL.has(parts.at(-2)!);
+	return parts.length > 2 && (country || HOSTING_SUFFIXES.has(suffix)) ? parts.slice(-3).join(".") : suffix;
+}
+
+function webUrl(url: string): URL | undefined {
+	const parsed = parseTidyUrl(url);
+	return parsed?.protocol === "https:" || parsed?.protocol === "http:" ? parsed : undefined;
 }
 
 /** True when an address is a site's front page, or one section's or language's: `/`, `/en/`, `/durable-objects/`. */
 export function isHomePage(url: string): boolean {
+	const parsed = webUrl(url);
+	return !!parsed && homePath(parsed);
+}
+
+function homePath(parsed: URL): boolean {
+	if (parsed.search) return false;
 	try {
-		const parsed = new URL(tidyUrl(url));
 		const segments = parsed.pathname.split("/").filter((part) => part !== "");
 		// Anything with an id, a date or a deeper folder is a page of its own.
-		if (segments.length > 1 || parsed.search) return false;
+		if (segments.length > 1) return false;
 		return segments.every((segment) => /^(?:index\.html|[\p{L}_-]{1,24})$/u.test(decodeURIComponent(segment)));
 	} catch {
 		return false;
@@ -124,45 +151,46 @@ export function sitelinkTitle(title: string, site: string, leadTitle: string): s
  * that home page. Only one: a second group would be a list of sites.
  */
 export function groupSites(items: readonly RankedItem[]): Placed {
-	const bySite = new Map<string, RankedItem[]>();
+	if (items.length < MIN_LINKS + 1) return { rows: [...items], groups: new Map() };
+	const bySite = new Map<string, { item: RankedItem; key: string }[]>();
+	// Insertion order preserves the first home page's rank, even if a deep link ranked higher.
+	const leads = new Map<string, RankedItem>();
 	for (const item of items) {
-		if (item.kind === "image" || item.kind === "video" || PLATFORMS.has(hostOf(item.url))) continue;
-		const site = siteOf(item.url);
+		if (item.kind === "image" || item.kind === "video") continue;
+		const url = webUrl(item.url);
+		if (!url) continue;
+		const host = hostOf(url).replace(/\.$/, "");
+		if (isPlatform(host)) continue;
+		const site = siteForHost(host);
+		if (homePath(url)) {
+			if (!leads.has(site)) leads.set(site, item);
+			continue;
+		}
 		const pages = bySite.get(site) ?? [];
-		pages.push(item);
+		// Tracking has already been removed. Query parameters can identify different pages.
+		const key = url.host + url.pathname.replace(/\/+$/, "") + (url.search ? "?" + url.searchParams.toString() : "");
+		pages.push({ item, key });
 		bySite.set(site, pages);
 	}
 
-	for (const lead of items) {
-		const pages = bySite.get(siteOf(lead.url));
-		if (!pages || pages.length < MIN_PAGES || !isHomePage(lead.url)) continue;
-		const seen = new Set<string>();
+	for (const [site, lead] of leads) {
+		const pages = bySite.get(site);
+		if (!pages || pages.length < MIN_LINKS) continue;
+		const folded = new Set<string>();
 		const links: Sitelink[] = [];
-		for (const page of pages) {
-			const path = canonical(page.url);
-			// The same page under another address, and the home page itself, are not links.
-			if (page.id === lead.id || !page.title || seen.has(path) || isHomePage(page.url)) continue;
-			seen.add(path);
-			links.push({ title: sitelinkTitle(page.title, siteOf(lead.url), lead.title), url: page.url, snippet: page.snippet });
+		for (const { item, key } of pages) {
+			if (item.id === lead.id || !item.title.trim() || folded.has(key)) continue;
+			folded.add(key);
+			links.push({ title: sitelinkTitle(item.title, site, lead.title), url: item.url, snippet: item.snippet });
 			if (links.length >= MAX_LINKS) break;
 		}
-		// A home page with a single other page is not a group.
-		if (links.length < 2) continue;
-		const folded = new Set(links.map((link) => canonical(link.url)));
+		if (links.length < MIN_LINKS) continue;
+		const hidden = new Set<RankedItem>();
+		for (const { item, key } of pages) if (folded.has(key)) hidden.add(item);
 		return {
-			rows: items.filter((item) => item.id === lead.id || !folded.has(canonical(item.url))),
-			groups: new Map([[lead.id, { site: siteOf(lead.url), lead, links }]]),
+			rows: items.filter((item) => !hidden.has(item)),
+			groups: new Map([[lead.id, { site, lead, links }]]),
 		};
 	}
 	return { rows: [...items], groups: new Map() };
-}
-
-/** Host and path, the part that tells pages of one site apart. */
-function canonical(url: string): string {
-	try {
-		const parsed = new URL(tidyUrl(url));
-		return parsed.host.toLowerCase() + parsed.pathname.replace(/\/+$/, "");
-	} catch {
-		return url;
-	}
 }

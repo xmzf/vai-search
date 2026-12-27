@@ -27,10 +27,13 @@ export function Home({ ai = false, showHoliday = false }: { ai?: boolean; showHo
 		<div class={`home${layout === "full" ? " is-full" : ""}`} data-holiday={activeHoliday?.id}>
 			<HomeBackground holidayWallpaper={activeHoliday?.wallpaper} />
 			<header class="home-top">
-				<a {...follow("/about")} class="text-button">
-					{t("footer.about")}
-				</a>
-				<AiHistory />
+				<nav class="home-nav">
+					<a {...follow("/about")} class="text-button" title={t("footer.about")}>
+						<Icon name="info" size={19} />
+						{t("footer.about")}
+					</a>
+					<AiHistory showIcon />
+				</nav>
 				<button type="button" class="icon-button theme-switch" onClick={switchTheme}>
 					<span class="to-dark" title={t("theme.dark")}>
 						<Icon name="dark_mode" size={22} />

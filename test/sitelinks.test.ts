@@ -11,6 +11,9 @@ test("a site is named by what readers type, with country second levels kept whol
 	assert.equal(siteOf("https://www.example.com.cn/a/b"), "example.com.cn");
 	assert.equal(siteOf("https://developer.mozilla.org/en-US/docs/Web"), "mozilla.org");
 	assert.equal(siteOf("https://example.com"), "example.com");
+	assert.equal(siteOf("https://docs.project.github.io/"), "project.github.io");
+	assert.equal(siteOf("https://192.0.2.1/"), "192.0.2.1");
+	assert.equal(siteOf("https://www.example.com./"), "example.com");
 });
 
 test("a front page is a site's own address, or one language's", () => {
@@ -24,6 +27,9 @@ test("a front page is a site's own address, or one language's", () => {
 	assert.equal(isHomePage("https://example.com/?page=2"), false);
 	assert.equal(isHomePage("https://news.ycombinator.com/item?id=1"), false);
 	assert.equal(isHomePage("https://example.com/posts/12345"), false);
+	assert.equal(isHomePage("https://example.com/?utm_source=test"), true);
+	assert.equal(isHomePage("https://example.com/%ab"), false);
+	assert.equal(isHomePage("file:///"), false);
 });
 
 test("a page listed under its site loses the site's name, and nothing else", () => {
@@ -81,4 +87,52 @@ test("no site links without a home page, with too few pages, or on a platform wh
 	const repos = [page("user", "https://github.com/ghost", "ghost (GitHub)"), page("a", "https://github.com/ghost/a"), page("b", "https://github.com/ghost/b"), page("c", "https://github.com/ghost/c")];
 	assert.equal(groupSites(repos).groups.size, 0);
 	assert.deepEqual(groupSites(repos).rows.map((item) => item.id), ["user", "a", "b", "c"]);
+});
+
+test("platform subdomains and different hosted tenants cannot form one group", () => {
+	for (const host of ["old.reddit.com", "m.youtube.com", "math.stackexchange.com", "m.news.ycombinator.com"]) {
+		const rows = [page("home", `https://${host}/`), page("a", `https://${host}/q/a`), page("b", `https://${host}/q/b`)];
+		assert.equal(groupSites(rows).groups.size, 0, host);
+	}
+	const tenants = [page("home", "https://one.pages.dev/"), page("a", "https://two.pages.dev/doc/a"), page("b", "https://three.pages.dev/doc/b")];
+	assert.deepEqual(groupSites(tenants).rows, tenants);
+});
+
+test("meaningful query parameters survive grouping and tracking-only duplicates fold together", () => {
+	const placed = groupSites([
+		page("home", "https://example.com/"),
+		page("one", "https://example.com/read?id=1"),
+		page("dup", "https://example.com/read/?id=1&utm_medium=link"),
+		page("two", "https://example.com/read?id=2"),
+		page("three", "https://example.com/read?id=3"),
+		page("four", "https://example.com/read?id=4"),
+		page("five", "https://example.com/read?id=5"),
+	]);
+	assert.deepEqual(placed.groups.get("home")?.links.map((link) => link.title), ["one", "two", "three", "four"]);
+	assert.deepEqual(placed.rows.map((item) => item.id), ["home", "five"]);
+});
+
+test("media rows cannot lead a group or disappear when a web result shares their URL", () => {
+	const placed = groupSites([
+		{ ...page("image", "https://example.com/"), kind: "image" },
+		page("home", "https://example.com/"),
+		page("a", "https://example.com/docs/a"),
+		{ ...page("video", "https://example.com/docs/a"), kind: "video" },
+		page("b", "https://example.com/docs/b"),
+	]);
+	assert.deepEqual([...placed.groups.keys()], ["home"]);
+	assert.deepEqual(placed.rows.map((item) => item.id), ["image", "home", "video"]);
+});
+
+test("the highest-ranked eligible home wins even when another site's links came first", () => {
+	const placed = groupSites([
+		page("x1", "https://example.org/docs/x1"),
+		page("x2", "https://example.org/docs/x2"),
+		page("first", "https://example.com/"),
+		page("second", "https://example.org/"),
+		page("a", "https://example.com/docs/a"),
+		page("b", "https://example.com/docs/b"),
+	]);
+	assert.deepEqual([...placed.groups.keys()], ["first"]);
+	assert.deepEqual(placed.rows.map((item) => item.id), ["x1", "x2", "first", "second"]);
 });

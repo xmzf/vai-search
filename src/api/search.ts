@@ -5,11 +5,12 @@ import { createLimitStore, takeConversationTurn } from "../ai/limits.ts";
 import { createAiService } from "../ai/service.ts";
 import { configuredModels, guarded, selectModel } from "../judge/judge.ts";
 import { judgeConfig } from "../judge/config.ts";
-import { askStream, type SearchEvent, type SearchInput } from "../pipeline.ts";
+import { askStream, type SearchInput } from "../pipeline.ts";
 import { kvLaneCache, laneCache, hashKey } from "../search/cache.ts";
 import { SOURCES, sourceAvailable } from "../search/sources.ts";
 import { queryLanguage } from "../search/language.ts";
 import { clientIp, json, languageTag, requestSite, searxngConfig } from "./http.ts";
+import { searchStream } from "./search-stream.ts";
 import { ValidationError, validateSearchRequest } from "./validate.ts";
 import { searchVerification } from "./verification.ts";
 
@@ -100,27 +101,7 @@ export async function handleSearch(request: Request): Promise<Response> {
 	);
 	const deps = { judge, searxng: searxngConfig(env), cache, ...(ai ? { ai } : {}) };
 
-	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)]);
-	const encoder = new TextEncoder();
-	const stream = new ReadableStream<Uint8Array>({
-		async start(controller) {
-			const send = (event: SearchEvent | { type: "error"; message: string }) =>
-				controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
-			try {
-				for await (const event of askStream(deps, input, signal)) send(event);
-			} catch (error) {
-				const message = error instanceof Error ? error.message : "Search failed";
-				console.error("[search] failed", message);
-				if (!signal.aborted) send({ type: "error", message });
-			} finally {
-				try {
-					controller.close();
-				} catch {
-					// The client may have gone away; nothing left to close.
-				}
-			}
-		},
-	});
+	const stream = searchStream(request.signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS), (signal) => askStream(deps, input, signal));
 	return new Response(stream, {
 		headers: {
 			"content-type": "application/x-ndjson; charset=utf-8",

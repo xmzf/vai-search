@@ -25,31 +25,34 @@ export const EMPTY_PLACEMENT: Placement = { order: [], placed: new Set() };
  */
 export function place(prev: Placement, items: RankedItem[], mode: SortMode, modeChanged: boolean): Placement {
 	if (items.length === 0) return EMPTY_PLACEMENT;
-	const byId = new Map(items.map((item) => [item.id, item]));
-
-	if (modeChanged) {
-		const sorted = [...items].sort((a, b) => compareItems(a, b, mode));
-		return {
-			order: sorted.map((item) => item.id),
-			placed: new Set(sorted.filter((item) => item.ranked).map((item) => item.id)),
-		};
-	}
-
-	const placed = new Set(prev.placed);
-	const ranked = prev.order.filter((id) => placed.has(id) && byId.get(id)?.ranked);
-	const fresh = items.filter((item) => item.ranked && !placed.has(item.id)).sort((a, b) => compareItems(a, b, mode));
-	for (const item of fresh) {
-		let at = ranked.length;
-		for (let i = 0; i < ranked.length; i += 1) {
-			const other = byId.get(ranked[i]!);
-			if (other && compareItems(item, other, mode) < 0) {
-				at = i;
-				break;
-			}
+	const retained = new Map<string, RankedItem>();
+	const fresh: RankedItem[] = [];
+	const unranked: string[] = [];
+	const placed = new Set<string>();
+	for (const item of items) {
+		if (!item.ranked) {
+			unranked.push(item.id);
+			continue;
 		}
-		ranked.splice(at, 0, item.id);
+		// A removed or temporarily unscored row must be placeable again.
 		placed.add(item.id);
+		if (!modeChanged && prev.placed.has(item.id)) retained.set(item.id, item);
+		else fresh.push(item);
 	}
-	const unranked = items.filter((item) => !item.ranked).map((item) => item.id);
-	return { order: [...ranked, ...unranked], placed };
+
+	// Merge once, preserving the relative order of visible rows even if
+	// their scores changed. Existing rows win ties with new arrivals.
+	fresh.sort((a, b) => compareItems(a, b, mode));
+	const order: string[] = [];
+	let next = 0;
+	if (retained.size > 0) {
+		for (const id of prev.order) {
+			const other = retained.get(id);
+			if (!other) continue;
+			while (next < fresh.length && compareItems(fresh[next]!, other, mode) < 0) order.push(fresh[next++]!.id);
+			order.push(id);
+		}
+	}
+	while (next < fresh.length) order.push(fresh[next++]!.id);
+	return { order: order.concat(unranked), placed };
 }
