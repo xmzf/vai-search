@@ -1,13 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useId, useRef, useState } from "preact/hooks";
 import type { TargetedInputEvent, TargetedKeyboardEvent } from "preact";
 import { AiIcon, Icon } from "./Icon.tsx";
 import { prefs, useT } from "../prefs.ts";
 import { navigate, searchHref, type SearchParams } from "../router.ts";
-import { suggestionUrl, watchSuggestions } from "../search/suggestions.ts";
 import { useStore } from "../store.ts";
 
 const SHORTCUTS = [
-	["all", "public"],
 	["images", "image"],
 	["videos", "movie"],
 	["news", "news"],
@@ -23,6 +21,11 @@ interface Props {
 	scope?: Pick<SearchParams, "vertical" | "window" | "sources" | "safe" | "from" | "to">;
 	initialMode?: SearchParams["vertical"];
 }
+
+/** Suggestions move slowly, and every keystroke would otherwise be a request. */
+const cache = new Map<string, string[]>();
+const DEBOUNCE_MS = 120;
+const MAX_SUGGESTIONS = 8;
 
 export function SearchBox({ size, query, scope, initialMode = "all" }: Props) {
 	const t = useT();
@@ -41,10 +44,9 @@ export function SearchBox({ size, query, scope, initialMode = "all" }: Props) {
 	const placeholder = vertical === "ai" ? t("search.ai")
 		: vertical === "all" ? t("search.placeholder")
 		: t("search.scope", { category: t(`tab.${vertical}`) });
-	const key = composing ? undefined : suggestionUrl(value, lang);
-	const suggestions = key && matches?.key === key ? matches.list : [];
+	const key = `${lang}|${value.trim()}`;
+	const suggestions = !composing && matches?.key === key ? matches.list : [];
 	const expanded = open && suggestions.length > 0;
-	const selected = expanded ? suggestions[active] : undefined;
 
 	const toggleMode = (choice: SearchParams["vertical"]) => {
 		setMode((current) => current === choice ? "all" : choice);
@@ -52,10 +54,7 @@ export function SearchBox({ size, query, scope, initialMode = "all" }: Props) {
 		input.current?.focus();
 	};
 
-	useLayoutEffect(() => {
-		setValue(query);
-		setActive(-1);
-	}, [query]);
+	useEffect(() => setValue(query), [query]);
 
 	const search = (text: string) => {
 		const q = text.trim();
@@ -69,25 +68,44 @@ export function SearchBox({ size, query, scope, initialMode = "all" }: Props) {
 		navigate(searchHref({ q, vertical, ...scope }));
 	};
 
-	useLayoutEffect(() => {
-		setActive(-1);
-	}, [key]);
-
-	// Cancel before the next paint, including when composition starts or focus leaves.
-	useLayoutEffect(() => {
-		if (!open || !key) return;
-		setMatches(undefined);
-		return watchSuggestions(key, (list) => setMatches({ key, list }));
-	}, [key, open]);
+	// Suggestions follow the typed text; an answer to older text is dropped on the way.
+	useEffect(() => {
+		const q = value.trim();
+		if (!open || composing || !q) return;
+		const cached = cache.get(key);
+		if (cached) {
+			setMatches({ key, list: cached });
+			return;
+		}
+		const controller = new AbortController();
+		const timer = window.setTimeout(async () => {
+			try {
+				const response = await fetch(`/api/suggest?q=${encodeURIComponent(q)}&lang=${lang}`, { signal: controller.signal });
+				if (!response.ok) return;
+				const body = (await response.json()) as { suggestions?: unknown };
+				const list = Array.isArray(body.suggestions)
+					? body.suggestions.filter((entry): entry is string => typeof entry === "string").slice(0, MAX_SUGGESTIONS)
+					: [];
+				if (controller.signal.aborted) return;
+				cache.set(key, list);
+				setMatches({ key, list });
+			} catch {
+				// Suggestions are a nicety; the search works without them.
+			}
+		}, DEBOUNCE_MS);
+		return () => {
+			window.clearTimeout(timer);
+			controller.abort();
+		};
+	}, [value, open, lang, composing, key]);
 
 	useEffect(() => {
-		if (selected !== undefined) {
+		if (expanded && active >= 0) {
 			document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: "nearest" });
 		}
-	}, [active, selected, listId]);
+	}, [active, expanded, listId]);
 
 	useEffect(() => {
-		if (!open) return;
 		const onPointerDown = (event: PointerEvent) => {
 			if (!form.current?.contains(event.target as Node)) {
 				setOpen(false);
@@ -96,33 +114,28 @@ export function SearchBox({ size, query, scope, initialMode = "all" }: Props) {
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		return () => document.removeEventListener("pointerdown", onPointerDown);
-	}, [open]);
+	}, []);
 
 	const onKeyDown = (event: TargetedKeyboardEvent<HTMLInputElement>) => {
 		if (event.isComposing || composing) return;
-		// Safari can finish composition before dispatching the confirming Enter.
-		if (event.keyCode === 229) {
-			if (event.key === "Enter") event.preventDefault();
-			return;
-		}
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-			if (!open && key) setOpen(true);
 			if (suggestions.length === 0) return;
 			event.preventDefault();
+			setOpen(true);
 			const step = event.key === "ArrowDown" ? 1 : -1;
 			setActive((current) => {
 				if (current < 0) return step > 0 ? 0 : suggestions.length - 1;
 				return (current + step + suggestions.length) % suggestions.length;
 			});
-		} else if (event.key === "Escape" || event.key === "Tab") {
+		} else if (event.key === "Escape") {
 			setOpen(false);
 			setActive(-1);
-			if (event.key === "Escape" && !expanded) event.currentTarget.blur();
-		} else if (event.key === "Enter" && selected !== undefined) {
+			if (!expanded) event.currentTarget.blur();
+		} else if (event.key === "Enter" && open && suggestions[active] !== undefined) {
 			// With a suggestion highlighted, Enter takes that one.
 			event.preventDefault();
-			setValue(selected);
-			search(selected);
+			setValue(suggestions[active]!);
+			search(suggestions[active]!);
 		}
 	};
 
@@ -146,8 +159,6 @@ export function SearchBox({ size, query, scope, initialMode = "all" }: Props) {
 				{home && <Icon name="search" className="searchbox-leading" />}
 				<input
 					ref={input}
-					id={home ? `${listId}-input` : undefined}
-					aria-keyshortcuts={home ? "/" : undefined}
 					type="text"
 					inputmode="search"
 					enterkeyhint="search"
@@ -166,7 +177,7 @@ export function SearchBox({ size, query, scope, initialMode = "all" }: Props) {
 					aria-expanded={expanded}
 					aria-controls={expanded ? listId : undefined}
 					aria-autocomplete="list"
-					aria-activedescendant={selected !== undefined ? `${listId}-${active}` : undefined}
+					aria-activedescendant={expanded && active >= 0 ? `${listId}-${active}` : undefined}
 					value={value}
 					onInput={(event: TargetedInputEvent<HTMLInputElement>) => {
 						setActive(-1);
@@ -177,11 +188,6 @@ export function SearchBox({ size, query, scope, initialMode = "all" }: Props) {
 					onClick={() => setOpen(true)}
 					onKeyDown={onKeyDown}
 				/>
-				{home && !value && (
-					<label class="searchbox-key" htmlFor={`${listId}-input`} title={t("search.hint")} aria-hidden="true">
-						<kbd>/</kbd>
-					</label>
-				)}
 				{value.length > 0 && (
 					<button
 						type="button"
